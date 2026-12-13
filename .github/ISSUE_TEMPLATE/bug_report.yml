@@ -1,0 +1,34 @@
+name: Bug 反馈
+description: 报告程序异常、游戏注入失败、覆层不显示或配置问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: MigotoStudio 版本
+      placeholder: 例如 v1.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: 使用的渲染后端
+      options:
+        - 3Dmigoto + 毛玻璃面板 (DX11)
+        - ReShade Add-on + ShaderToggler (DX12 / Vulkan / UE5)
+        - 不确定
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤与现象
+      placeholder: 请描述操作步骤、游戏引擎/图形接口（请勿包含个人隐私路径）
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 详细技术日志（可选）
+      placeholder: 可从工作台底部「详细技术日志」一键复制粘贴

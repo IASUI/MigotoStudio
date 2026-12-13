@@ -1,0 +1,29 @@
+# Rust
+/target/
+**/target/
+Cargo.lock
+
+# C++ / CMake
+/overlay-cpp/build*/
+/overlay-cpp/out/
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.obj
+
+# .NET / WinUI 3
+/app-winui3/bin/
+/app-winui3/obj/
+*.user
+*.suo
+*.vs/
+
+# Distribution & runtime caches
+/dist/
+/cache/
+/data/
+/Output/
+*.zip
+*.7z
+*.log

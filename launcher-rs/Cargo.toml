@@ -1,0 +1,11 @@
+[package]
+name = "migotostudio_launcher"
+version = "1.0.0"
+edition = "2021"
+
+[[bin]]
+name = "MigotoStudio"
+path = "src/main.rs"
+
+[build-dependencies]
+winres = "0.1"

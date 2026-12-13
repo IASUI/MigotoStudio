@@ -1,0 +1,428 @@
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use zip::ZipArchive;
+
+use crate::detect::detect_game;
+use crate::github::{download_to_cache, is_cancelled, report_progress, reset_cancel};
+use crate::ini::{
+    load_overlay_profile, merge_ini_lossless, parse_ini_entries, save_overlay_profile, scan_mods,
+    write_hidden_rules_ini,
+};
+use crate::models::{CacheFileEntry, CacheInfo, DeployRequest, GameConfigDto, IniEntry, OverlayProfile, UninstallRequest};
+
+const THREEDMIGOTO_RELEASE_ZIP: &str =
+    "https://github.com/bo3b/3Dmigoto/releases/download/1.3.16/3Dmigoto-1.3.16.zip";
+const SHADERTOGGLER_ADDON64_URL: &str =
+    "https://github.com/FransBouma/ShaderToggler/releases/download/v1.2.1/ShaderToggler.addon64";
+const SHADERTOGGLER_ADDON32_URL: &str =
+    "https://github.com/FransBouma/ShaderToggler/releases/download/v1.2.1/ShaderToggler.addon32";
+
+fn extract_3dmigoto_arch(zip_path: &Path, target_dir: &Path, is_x86: bool) -> Result<()> {
+    let f = File::open(zip_path).context("无法打开 3Dmigoto 压缩包")?;
+    let mut archive = ZipArchive::new(f)?;
+    let prefix = if is_x86 { "x32/" } else { "x64/" };
+    let total = archive.len() as u64;
+
+    for i in 0..archive.len() {
+        if is_cancelled() {
+            bail!("用户已取消解压");
+        }
+        let mut entry = archive.by_index(i)?;
+        let name = entry.name().replace('\\', "/");
+        if !name.starts_with(prefix) || entry.is_dir() {
+            continue;
+        }
+        let rel = &name[prefix.len()..];
+        if rel.is_empty() {
+            continue;
+        }
+        // Preserve existing d3dx.ini if present (we merge losslessly right after)
+        if rel.eq_ignore_ascii_case("d3dx.ini") && target_dir.join("d3dx.ini").exists() {
+            continue;
+        }
+        let out_path = target_dir.join(rel);
+        if let Some(p) = out_path.parent() {
+            fs::create_dir_all(p)?;
+        }
+        let mut out = File::create(&out_path)?;
+        io::copy(&mut entry, &mut out)?;
+        report_progress("正在解压 3Dmigoto 核心文件...", (i + 1) as u64, total, 0);
+    }
+    Ok(())
+}
+
+fn build_profile_from_request(req: &DeployRequest, existing: &OverlayProfile) -> OverlayProfile {
+    let mut prof = existing.clone();
+    prof.enabled = req.enable_overlay;
+    prof.hide_green_text = req.hide_green_text;
+    prof.auto_load_on_start = req.auto_load_profile;
+    if !req.toggle_hotkey.trim().is_empty() {
+        prof.toggle_hotkey = req.toggle_hotkey.trim().to_string();
+    }
+    prof.glass_opacity = req.glass_opacity.clamp(0.20, 0.95);
+    prof.glass_blur = req.glass_blur.clamp(0.0, 48.0);
+    prof.stereo_enabled = req.stereo_enabled;
+    prof.stereo_mode = req.stereo_mode.clone();
+    prof.separation = req.separation;
+    prof.convergence = req.convergence;
+    if !req.hidden_rules.is_empty() {
+        prof.hidden_rules = req.hidden_rules.clone();
+    }
+    prof
+}
+
+fn apply_d3dx_ini_updates(
+    target_dir: &Path,
+    req: &DeployRequest,
+    proxy_chain_dll: Option<&str>,
+) -> Result<()> {
+    let ini_path = target_dir.join("d3dx.ini");
+    let existing = fs::read_to_string(&ini_path).unwrap_or_default();
+
+    let mut updates = vec![
+        // hunting=2: keeps ALL hotkeys & hunting features alive while hiding green text on launch!
+        IniEntry {
+            section: "Hunting".into(),
+            key: "hunting".into(),
+            value: if req.hide_green_text { "2".into() } else { "1".into() },
+        },
+        IniEntry {
+            section: "Logging".into(),
+            key: "show_warnings".into(),
+            value: if req.hide_green_text { "0".into() } else { "1".into() },
+        },
+        IniEntry {
+            section: "Include".into(),
+            key: "include_recursive".into(),
+            value: "Mods".into(),
+        },
+    ];
+
+    if let Some(proxy) = proxy_chain_dll {
+        updates.push(IniEntry {
+            section: "System".into(),
+            key: "proxy_d3d11".into(),
+            value: proxy.to_string(),
+        });
+    }
+
+    if req.stereo_enabled {
+        updates.push(IniEntry {
+            section: "Stereo".into(),
+            key: "automatic_mode".into(),
+            value: "1".into(),
+        });
+        updates.push(IniEntry {
+            section: "Stereo".into(),
+            key: "separation".into(),
+            value: format!("{:.1}", req.separation),
+        });
+        updates.push(IniEntry {
+            section: "Stereo".into(),
+            key: "convergence".into(),
+            value: format!("{:.2}", req.convergence),
+        });
+    }
+
+    for extra in &req.extra_ini_entries {
+        if !extra.section.is_empty() && !extra.key.is_empty() {
+            updates.push(extra.clone());
+        }
+    }
+
+    let merged = merge_ini_lossless(&existing, &updates);
+    fs::write(&ini_path, merged)?;
+    Ok(())
+}
+
+fn deploy_overlay_dll(target_dir: &Path, native_dir: &Path, is_x86: bool) -> Result<bool> {
+    let src_name = if is_x86 {
+        "MigotoStudioOverlay_x86.dll"
+    } else {
+        "MigotoStudioOverlay_x64.dll"
+    };
+    let src = native_dir.join(src_name);
+    if !src.exists() {
+        return Ok(false);
+    }
+    let dst = target_dir.join("MigotoStudioOverlay.dll");
+    fs::copy(&src, &dst).with_context(|| format!("复制游戏内覆层失败: {}", src.display()))?;
+    Ok(true)
+}
+
+pub fn deploy_game(req: &DeployRequest) -> Result<String> {
+    reset_cancel();
+    let info = detect_game(&req.game_dir)?;
+    let target_dir = PathBuf::from(&info.target_dir);
+    let cache_dir = PathBuf::from(req.cache_dir.trim());
+    let native_dir = PathBuf::from(req.native_dir.trim());
+    let is_x86 = info.arch.eq_ignore_ascii_case("x86");
+
+    let chosen_backend = match req.backend_mode.to_ascii_lowercase().as_str() {
+        "3dmigoto" => "3dmigoto".to_string(),
+        "shadertoggler" => "shadertoggler".to_string(),
+        _ => {
+            if req.force_dx11_unreal && info.engine == "Unreal" {
+                "3dmigoto".to_string()
+            } else {
+                info.recommended_backend.clone()
+            }
+        }
+    };
+
+    if chosen_backend == "shadertoggler" {
+        // Deploy ShaderToggler addon + pre-configured ShaderToggler.ini (DX12 / Vulkan / UE5)
+        let (addon_url, addon_name) = if is_x86 {
+            (SHADERTOGGLER_ADDON32_URL, "ShaderToggler.addon32")
+        } else {
+            (SHADERTOGGLER_ADDON64_URL, "ShaderToggler.addon64")
+        };
+
+        let cached_addon = download_to_cache(
+            addon_url,
+            &cache_dir,
+            addon_name,
+            &req.mirror_prefix,
+            "正在下载 ShaderToggler 插件",
+        )?;
+        fs::copy(&cached_addon, target_dir.join(addon_name))?;
+
+        let st_ini = target_dir.join("ShaderToggler.ini");
+        if !st_ini.exists() {
+            let default_st = "[General]\r\nAmountGroups=1\r\n[Group0_General]\r\nName=MigotoStudio_Hidden\r\nToggleKey=113\r\nActiveAtStartup=True\r\n";
+            fs::write(&st_ini, default_st)?;
+        }
+
+        let existing_prof = load_overlay_profile(&target_dir);
+        let prof = build_profile_from_request(req, &existing_prof);
+        save_overlay_profile(&target_dir, &prof)?;
+
+        let reshade_note = if info.has_reshade {
+            "已检测到 ReShade，ShaderToggler 插件已自动就位。"
+        } else {
+            "已部署 ShaderToggler.addon 与启动自动生效配置；若该目录尚未安装 ReShade (Full Add-on 版)，请在工作台一键打开官方下载页安装至该目录。"
+        };
+        return Ok(format!(
+            "已为 {} ({} · {}) 部署 ShaderToggler 方案（目标目录：{}）。\n{}",
+            info.engine,
+            info.graphics_api,
+            info.arch,
+            target_dir.display(),
+            reshade_note
+        ));
+    }
+
+    // Backend: 3Dmigoto + MigotoStudio Frosted-Glass Overlay (DX11)
+    let mut proxy_chain_dll: Option<String> = None;
+    let d3d11_path = target_dir.join("d3d11.dll");
+    let backup_proxy = target_dir.join("d3d11_orig_proxy.dll");
+
+    // Preserve third-party d3d11.dll (e.g. ReShade / SpecialK) via proxy_d3d11 chaining
+    if info.has_d3d11_conflict && d3d11_path.exists() && !backup_proxy.exists() {
+        fs::rename(&d3d11_path, &backup_proxy)?;
+        proxy_chain_dll = Some("d3d11_orig_proxy.dll".to_string());
+    } else if backup_proxy.exists() {
+        proxy_chain_dll = Some("d3d11_orig_proxy.dll".to_string());
+    }
+
+    if req.force_reinstall || !info.has_3dmigoto {
+        let zip_path = download_to_cache(
+            THREEDMIGOTO_RELEASE_ZIP,
+            &cache_dir,
+            "3Dmigoto-1.3.16.zip",
+            &req.mirror_prefix,
+            "正在下载 3Dmigoto 官方核心包",
+        )?;
+        extract_3dmigoto_arch(&zip_path, &target_dir, is_x86)?;
+    }
+
+    fs::create_dir_all(target_dir.join("Mods"))?;
+    fs::create_dir_all(target_dir.join("ShaderFixes"))?;
+
+    let mut overlay_deployed = false;
+    if req.enable_overlay {
+        overlay_deployed = deploy_overlay_dll(&target_dir, &native_dir, is_x86)?;
+        if overlay_deployed {
+            // Chain MigotoStudioOverlay.dll if no other proxy_d3d11 is set
+            if proxy_chain_dll.is_none() {
+                proxy_chain_dll = Some("MigotoStudioOverlay.dll".to_string());
+            }
+        }
+    }
+
+    apply_d3dx_ini_updates(&target_dir, req, proxy_chain_dll.as_deref())?;
+
+    let existing_prof = load_overlay_profile(&target_dir);
+    let prof = build_profile_from_request(req, &existing_prof);
+    save_overlay_profile(&target_dir, &prof)?;
+    write_hidden_rules_ini(&target_dir, &prof)?;
+
+    let overlay_msg = if overlay_deployed {
+        "游戏内半透明毛玻璃控制台已部署（零绿字，按 Insert 呼出）"
+    } else if req.enable_overlay {
+        "3Dmigoto 已配置为无绿字静默模式（hunting=2, show_warnings=0）"
+    } else {
+        "未启用游戏内覆层（仅部署 3Dmigoto 核心）"
+    };
+
+    Ok(format!(
+        "3Dmigoto 部署成功（{} · {} · 目标目录：{}）。\n{}",
+        info.engine,
+        info.arch,
+        target_dir.display(),
+        overlay_msg
+    ))
+}
+
+pub fn save_config_only(req: &DeployRequest) -> Result<String> {
+    let info = detect_game(&req.game_dir)?;
+    let target_dir = PathBuf::from(&info.target_dir);
+
+    let existing_prof = load_overlay_profile(&target_dir);
+    let prof = build_profile_from_request(req, &existing_prof);
+    save_overlay_profile(&target_dir, &prof)?;
+
+    if target_dir.join("d3dx.ini").exists() {
+        apply_d3dx_ini_updates(&target_dir, req, None)?;
+        write_hidden_rules_ini(&target_dir, &prof)?;
+        return Ok("已无损保存 d3dx.ini、隐藏规则与毛玻璃配置，进游戏按 F10 即可热重载生效！".into());
+    }
+
+    Ok("已保存 migotostudio_profile.json 配置。".into())
+}
+
+pub fn read_game_config(raw_dir: &str) -> Result<GameConfigDto> {
+    let info = detect_game(raw_dir)?;
+    let target_dir = PathBuf::from(&info.target_dir);
+    let d3dx_ini = target_dir.join("d3dx.ini");
+    let config_path = info
+        .config_path
+        .clone()
+        .unwrap_or_else(|| d3dx_ini.to_string_lossy().to_string());
+
+    let all_ini_entries = if d3dx_ini.exists() {
+        let text = fs::read_to_string(&d3dx_ini).unwrap_or_default();
+        parse_ini_entries(&text)
+    } else {
+        Vec::new()
+    };
+
+    let profile = load_overlay_profile(&target_dir);
+    let mods = scan_mods(&target_dir);
+
+    Ok(GameConfigDto {
+        target_dir: info.target_dir,
+        config_path,
+        profile,
+        mods,
+        all_ini_entries,
+    })
+}
+
+pub fn toggle_mod(raw_dir: &str, rel_path: &str, enable: bool) -> Result<String> {
+    let info = detect_game(raw_dir)?;
+    let mods_dir = PathBuf::from(&info.target_dir).join("Mods");
+    let src = mods_dir.join(rel_path);
+    if !src.exists() {
+        bail!("找不到目标 Mod: {}", src.display());
+    }
+    let clean_name = if rel_path.to_ascii_uppercase().starts_with("DISABLED") {
+        rel_path[8..].trim_start_matches(|c| c == '_' || c == ' ' || c == '-').to_string()
+    } else {
+        rel_path.to_string()
+    };
+    let new_name = if enable {
+        clean_name
+    } else {
+        format!("DISABLED_{}", clean_name)
+    };
+    let dst = mods_dir.join(&new_name);
+    if src != dst {
+        fs::rename(&src, &dst)?;
+    }
+    Ok(new_name)
+}
+
+pub fn uninstall_game(req: &UninstallRequest) -> Result<String> {
+    let info = detect_game(&req.game_dir)?;
+    let target_dir = PathBuf::from(&info.target_dir);
+
+    let files_to_remove = [
+        "d3d11.dll",
+        "d3dcompiler_46.dll",
+        "nvapi64.dll",
+        "nvapi.dll",
+        "d3dx.ini",
+        "d3d11_log.txt",
+        "MigotoStudioOverlay.dll",
+        "ShaderToggler.addon64",
+        "ShaderToggler.addon32",
+    ];
+    for f in files_to_remove {
+        let p = target_dir.join(f);
+        if p.exists() {
+            let _ = fs::remove_file(p);
+        }
+    }
+
+    // Restore original third-party d3d11.dll if we chained it
+    let backup_proxy = target_dir.join("d3d11_orig_proxy.dll");
+    if backup_proxy.exists() {
+        let _ = fs::rename(&backup_proxy, target_dir.join("d3d11.dll"));
+    }
+
+    if !req.keep_mods_and_rules {
+        let _ = fs::remove_file(target_dir.join("migotostudio_profile.json"));
+        let _ = fs::remove_file(target_dir.join("ShaderToggler.ini"));
+        let _ = fs::remove_dir_all(target_dir.join("Mods"));
+        let _ = fs::remove_dir_all(target_dir.join("ShaderFixes"));
+    }
+
+    Ok(if req.keep_mods_and_rules {
+        "已卸载核心注入文件并还原环境（已为你保留 Mods 目录与隐藏规则）。".into()
+    } else {
+        "已彻底卸载并清理全部相关文件。".into()
+    })
+}
+
+pub fn list_cache(cache_dir_str: &str) -> Result<CacheInfo> {
+    let pkg_dir = PathBuf::from(cache_dir_str).join("packages");
+    let mut files = Vec::new();
+    let mut total_bytes = 0u64;
+
+    if pkg_dir.is_dir() {
+        if let Ok(entries) = fs::read_dir(&pkg_dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_file() {
+                    let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+                    total_bytes += size;
+                    files.push(CacheFileEntry {
+                        name: e.file_name().to_string_lossy().to_string(),
+                        size_bytes: size,
+                    });
+                }
+            }
+        }
+    }
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+
+    Ok(CacheInfo {
+        cache_dir: pkg_dir.to_string_lossy().to_string(),
+        file_count: files.len(),
+        total_bytes,
+        files,
+    })
+}
+
+pub fn clear_cache(cache_dir_str: &str) -> Result<String> {
+    let pkg_dir = PathBuf::from(cache_dir_str).join("packages");
+    if pkg_dir.is_dir() {
+        fs::remove_dir_all(&pkg_dir)?;
+    }
+    fs::create_dir_all(&pkg_dir)?;
+    Ok("本地缓存池已清空。".into())
+}
