@@ -53,6 +53,10 @@ target_compile_definitions(MigotoStudioOverlay PRIVATE
   _CRT_SECURE_NO_WARNINGS
 )
 
+if(MSVC)
+  target_compile_options(MigotoStudioOverlay PRIVATE /utf-8)
+endif()
+
 target_link_libraries(MigotoStudioOverlay PRIVATE
   minhook
   nlohmann_json::nlohmann_json
