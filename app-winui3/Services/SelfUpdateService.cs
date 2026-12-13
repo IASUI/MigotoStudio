@@ -43,6 +43,8 @@ internal static class SelfUpdateService
         ps.AppendLine("  $srcRoot = $extractDir");
         ps.AppendLine("  $sub = Get-ChildItem -LiteralPath $extractDir -Directory");
         ps.AppendLine("  if ($sub.Count -eq 1 -and (Test-Path (Join-Path $sub[0].FullName 'app'))) { $srcRoot = $sub[0].FullName }");
+        ps.AppendLine("  $pkgPortable = Join-Path $srcRoot '.portable'");
+        ps.AppendLine("  if (Test-Path $pkgPortable) { Remove-Item -Force $pkgPortable -ErrorAction SilentlyContinue }");
         ps.AppendLine("  foreach ($subName in @('app', 'native')) {");
         ps.AppendLine("    $dst = Join-Path $installRoot $subName");
         ps.AppendLine("    $src = Join-Path $srcRoot $subName");

@@ -278,10 +278,10 @@
                             <StackPanel Grid.Column="1" Spacing="12">
                                 <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="14">
                                     <StackPanel Spacing="10">
-                                        <Grid>
+                                        <Grid ColumnSpacing="8">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                            <TextBlock Text="游戏快捷操作" Style="{ThemeResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-                                            <Button Content="ReShade 官网 (DX12)" Padding="8,4" FontSize="11" Click="OpenReShadeSite_Click"
+                                            <TextBlock Grid.Column="0" Text="游戏快捷操作" Style="{ThemeResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                            <Button Grid.Column="1" Content="ReShade 官网 (DX12)" Padding="8,4" FontSize="11" Click="OpenReShadeSite_Click"
                                                     ToolTipService.ToolTip="DX12 / UE5 游戏使用 ShaderToggler 时需先安装 ReShade Full Add-on 版" />
                                         </Grid>
                                         <Grid ColumnSpacing="8" RowSpacing="8">
@@ -387,8 +387,16 @@
 
                         <!-- 快速添加隐藏规则 -->
                         <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
-                            <StackPanel Spacing="10">
-                                <TextBlock Text="手动添加隐藏着色器规则" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                            <StackPanel Spacing="12">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Border Width="34" Height="34" CornerRadius="8" Background="#243B82F6">
+                                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE71C;" FontSize="15" Foreground="#60A5FA" />
+                                    </Border>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="手动添加隐藏着色器规则" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="支持按 PS / VS / IB Hash 添加永久隐藏规则，保存后自动写入 Mods\MigotoStudio_Hidden.ini" FontSize="11" Opacity="0.65" />
+                                    </StackPanel>
+                                </StackPanel>
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="110" />
@@ -403,34 +411,73 @@
                                     </ComboBox>
                                     <TextBox x:Name="NewRuleHashBox" Grid.Column="1" PlaceholderText="Shader / IB Hash（如 4d92a10f）" />
                                     <TextBox x:Name="NewRuleNameBox" Grid.Column="2" PlaceholderText="备注名（如：去除刺眼雾气）" />
-                                    <Button Grid.Column="3" Style="{ThemeResource AccentButtonStyle}" Content="添加并保存" Click="AddRule_Click" />
+                                    <Button Grid.Column="3" Style="{ThemeResource AccentButtonStyle}" Click="AddRule_Click">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE710;" FontSize="13" />
+                                            <TextBlock Text="添加并保存" />
+                                        </StackPanel>
+                                    </Button>
                                 </Grid>
                             </StackPanel>
                         </Border>
 
                         <!-- 已保存隐藏规则列表 -->
                         <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
-                            <StackPanel Spacing="10">
-                                <TextBlock Text="已保存的隐藏规则（启动游戏自动载入）" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <StackPanel x:Name="HiddenRulesListPanel" Spacing="6" />
+                            <StackPanel Spacing="12">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Border Width="34" Height="34" CornerRadius="8" Background="#2410B981">
+                                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE73E;" FontSize="15" Foreground="#34D399" />
+                                    </Border>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="已保存的隐藏规则（启动游戏自动载入）" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="游戏内按 Insert 排查保存的规则会自动同步显示在这里，随时开关或撤回" FontSize="11" Opacity="0.65" />
+                                    </StackPanel>
+                                </StackPanel>
+                                <StackPanel x:Name="HiddenRulesListPanel" Spacing="7" />
                             </StackPanel>
                         </Border>
 
                         <!-- 社区 Mods 开关列表 -->
                         <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
-                            <StackPanel Spacing="10">
-                                <TextBlock Text="Mods 目录扩展" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <StackPanel x:Name="ModsListPanel" Spacing="6" />
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="#248B5CF6">
+                                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE74C;" FontSize="15" Foreground="#A78BFA" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Mods 目录扩展" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="自动扫描游戏 Mods 文件夹内的第三方 Mod，一键启用或禁用（自动处理 DISABLED_ 前缀）" FontSize="11" Opacity="0.65" />
+                                    </StackPanel>
+                                    <Button Grid.Column="2" VerticalAlignment="Center" Click="OpenModsDir_Click">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE838;" FontSize="13" />
+                                            <TextBlock Text="打开 Mods 目录" />
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+                                <StackPanel x:Name="ModsListPanel" Spacing="7" />
                             </StackPanel>
                         </Border>
 
                         <!-- 毛玻璃外观调节 -->
                         <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
                             <StackPanel Spacing="12">
-                                <Grid>
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <TextBlock Text="游戏内毛玻璃控制台外观" Style="{ThemeResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-                                    <Button Content="保存外观设置" Style="{ThemeResource AccentButtonStyle}" Click="SaveConfigOnly_Click" />
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="#2406B6D4">
+                                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE737;" FontSize="15" Foreground="#22D3EE" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="游戏内毛玻璃控制台外观" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="调节游戏内右侧悬浮面板的半透明暗度与 DX11 高斯模糊强度" FontSize="11" Opacity="0.65" />
+                                    </StackPanel>
+                                    <Button Grid.Column="2" VerticalAlignment="Center" Style="{ThemeResource AccentButtonStyle}" Click="SaveConfigOnly_Click">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE74E;" FontSize="13" />
+                                            <TextBlock Text="保存外观设置" />
+                                        </StackPanel>
+                                    </Button>
                                 </Grid>
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -456,25 +503,64 @@
                             <TextBlock x:Name="CachePageSubtitleText" Text="管理本地组件缓存池与已识别的游戏记录，可在「设置与关于」中随时自定义并迁移存储目录" FontSize="12" Opacity="0.68" />
                         </StackPanel>
 
+                        <!-- 顶部 3 联 KPI 统计卡片（带彩色 38x38 图标徽章） -->
                         <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                             <Border Grid.Column="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="14">
-                                <StackPanel><TextBlock Text="已缓存组件包" FontSize="11" Opacity="0.65" /><TextBlock x:Name="KpiCacheCount" Text="0 个" FontSize="18" FontWeight="SemiBold" /></StackPanel>
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                    <Border Width="38" Height="38" CornerRadius="8" Background="#243B82F6">
+                                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xF012;" FontSize="17" Foreground="#60A5FA" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="已缓存组件包" FontSize="11" Opacity="0.65" />
+                                        <TextBlock x:Name="KpiCacheCount" Text="0 个" FontSize="18" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Grid>
                             </Border>
                             <Border Grid.Column="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="14">
-                                <StackPanel><TextBlock Text="本地缓存占用" FontSize="11" Opacity="0.65" /><TextBlock x:Name="KpiCacheSize" Text="0 B" FontSize="18" FontWeight="SemiBold" /></StackPanel>
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                    <Border Width="38" Height="38" CornerRadius="8" Background="#2406B6D4">
+                                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xEDA2;" FontSize="17" Foreground="#22D3EE" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="本地缓存占用" FontSize="11" Opacity="0.65" />
+                                        <TextBlock x:Name="KpiCacheSize" Text="0 B" FontSize="18" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Grid>
                             </Border>
                             <Border Grid.Column="2" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="14">
-                                <StackPanel><TextBlock Text="已管理游戏" FontSize="11" Opacity="0.65" /><TextBlock x:Name="KpiGameCount" Text="0 款" FontSize="18" FontWeight="SemiBold" /></StackPanel>
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                    <Border Width="38" Height="38" CornerRadius="8" Background="#2410B981">
+                                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE7FC;" FontSize="17" Foreground="#34D399" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="已管理游戏" FontSize="11" Opacity="0.65" />
+                                        <TextBlock x:Name="KpiGameCount" Text="0 款" FontSize="18" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Grid>
                             </Border>
                         </Grid>
 
                         <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
                             <StackPanel Spacing="12">
-                                <Grid>
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <StackPanel><TextBlock Text="最近管理的游戏" Style="{ThemeResource BodyStrongTextBlockStyle}" /><TextBlock Text="点击「载入」可快速切回并同步其隐藏规则与 Mod 状态" FontSize="12" Opacity="0.68" /></StackPanel>
-                                    <Button Grid.Column="1" Content="清空列表" Click="ClearGamesHistory_Click" />
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="#2410B981">
+                                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE7FC;" FontSize="15" Foreground="#34D399" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="最近管理的游戏" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="点击「载入」可快速切回并同步其隐藏规则与 Mod 状态" FontSize="12" Opacity="0.68" />
+                                    </StackPanel>
+                                    <Button Grid.Column="2" VerticalAlignment="Center" Click="ClearGamesHistory_Click">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE74D;" FontSize="13" />
+                                            <TextBlock Text="清空列表" />
+                                        </StackPanel>
+                                    </Button>
                                 </Grid>
                                 <StackPanel x:Name="GamesHistoryList" Spacing="8" />
                             </StackPanel>
@@ -482,13 +568,34 @@
 
                         <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
                             <StackPanel Spacing="12">
-                                <Grid>
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <StackPanel><TextBlock Text="组件本地缓存池" Style="{ThemeResource BodyStrongTextBlockStyle}" /><TextBlock x:Name="CachePathText" FontSize="12" Opacity="0.68" /></StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                                        <Button x:Name="RefreshCacheBtn" Content="刷新" Click="RefreshCache_Click" />
-                                        <Button Content="打开目录" Click="OpenCacheDir_Click" />
-                                        <Button x:Name="ClearCacheBtn" Content="清空缓存" Click="ClearCache_Click" />
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="#243B82F6">
+                                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xF012;" FontSize="15" Foreground="#60A5FA" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="组件本地缓存池" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock x:Name="CachePathText" FontSize="12" Opacity="0.68" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <Button x:Name="RefreshCacheBtn" Click="RefreshCache_Click">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE72C;" FontSize="13" />
+                                                <TextBlock Text="刷新" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Click="OpenCacheDir_Click">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE838;" FontSize="13" />
+                                                <TextBlock Text="打开目录" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="ClearCacheBtn" Click="ClearCache_Click">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE74D;" FontSize="13" />
+                                                <TextBlock Text="清空缓存" />
+                                            </StackPanel>
+                                        </Button>
                                     </StackPanel>
                                 </Grid>
                                 <StackPanel x:Name="CacheFilesList" Spacing="6" />

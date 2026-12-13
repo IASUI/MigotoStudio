@@ -126,6 +126,22 @@ ID3D11ShaderResourceView* GlassBlurRenderer::RenderBlur(
 
     ctx->CopyResource(m_srcCopy.Get(), backBuffer);
 
+    // Save essential DX11 pipeline state before blur passes so game rendering is never disturbed
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> prevRtv;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> prevDsv;
+    ctx->OMGetRenderTargets(1, &prevRtv, &prevDsv);
+    D3D11_VIEWPORT prevVp = {};
+    UINT numVp = 1;
+    ctx->RSGetViewports(&numVp, &prevVp);
+    Microsoft::WRL::ComPtr<ID3D11VertexShader> prevVs;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> prevPs;
+    Microsoft::WRL::ComPtr<ID3D11InputLayout> prevIl;
+    D3D11_PRIMITIVE_TOPOLOGY prevTopo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+    ctx->VSGetShader(&prevVs, nullptr, nullptr);
+    ctx->PSGetShader(&prevPs, nullptr, nullptr);
+    ctx->IAGetInputLayout(&prevIl);
+    ctx->IAGetPrimitiveTopology(&prevTopo);
+
     UINT bw = std::max(1u, m_width / 4);
     UINT bh = std::max(1u, m_height / 4);
     D3D11_VIEWPORT vp = { 0.0f, 0.0f, (float)bw, (float)bh, 0.0f, 1.0f };
@@ -179,6 +195,15 @@ ID3D11ShaderResourceView* GlassBlurRenderer::RenderBlur(
         ctx->Draw(3, 0);
         ctx->PSSetShaderResources(0, 1, nullSrv);
     }
+
+    // Restore game DX11 state cleanly
+    ID3D11RenderTargetView* restoreRtv[1] = { prevRtv.Get() };
+    ctx->OMSetRenderTargets(1, restoreRtv, prevDsv.Get());
+    if (numVp > 0) ctx->RSSetViewports(1, &prevVp);
+    ctx->VSSetShader(prevVs.Get(), nullptr, 0);
+    ctx->PSSetShader(prevPs.Get(), nullptr, 0);
+    ctx->IASetInputLayout(prevIl.Get());
+    ctx->IASetPrimitiveTopology(prevTopo);
 
     return m_srvB.Get();
 }

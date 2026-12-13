@@ -24,12 +24,22 @@ internal static class StoragePathService
 
     public static bool IsPortableMode(string installRoot)
     {
+        bool hasUninstaller = File.Exists(Path.Combine(installRoot, "unins000.exe"));
+        if (hasUninstaller)
+        {
+            // Setup 安装版始终保持标准模式，自动清理任何误带入的 .portable 标记
+            var strayPortable = Path.Combine(installRoot, ".portable");
+            if (File.Exists(strayPortable))
+            {
+                try { File.Delete(strayPortable); } catch { }
+            }
+            return false;
+        }
+
         if (File.Exists(Path.Combine(installRoot, ".portable")))
             return true;
 
-        bool hasUninstaller = File.Exists(Path.Combine(installRoot, "unins000.exe"));
-        bool hasLegacyData = Directory.Exists(Path.Combine(installRoot, "data"));
-        return !hasUninstaller && hasLegacyData;
+        return Directory.Exists(Path.Combine(installRoot, "data"));
     }
 
     public static string GetPointerFilePath(string installRoot, bool isPortable)
@@ -84,8 +94,18 @@ internal static class StoragePathService
 
         if (!string.IsNullOrWhiteSpace(customRoot))
         {
-            dataDir = Path.Combine(customRoot, "data");
-            cacheDir = Path.Combine(customRoot, "cache");
+            var trimmed = customRoot.TrimEnd('\\', '/');
+            if (string.Equals(Path.GetFileName(trimmed), "data", StringComparison.OrdinalIgnoreCase))
+            {
+                dataDir = trimmed;
+                var parent = Directory.GetParent(trimmed)?.FullName ?? trimmed;
+                cacheDir = Path.Combine(parent, "cache");
+            }
+            else
+            {
+                dataDir = Path.Combine(trimmed, "data");
+                cacheDir = Path.Combine(trimmed, "cache");
+            }
         }
         else if (isPortable)
         {

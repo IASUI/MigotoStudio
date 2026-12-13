@@ -462,6 +462,24 @@ public sealed partial class MainWindow : Window
         if (res.Ok) AppendLog($"已添加隐藏规则: {name} ({kind} · {hash})");
     }
 
+    private static Border MakePill(string text, Color bg, Color fg)
+    {
+        return new Border
+        {
+            Background = new SolidColorBrush(bg),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(8, 1, 8, 1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = text,
+                FontSize = 11,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(fg)
+            }
+        };
+    }
+
     private void RenderHiddenRules()
     {
         HiddenRulesListPanel.Children.Clear();
@@ -475,15 +493,23 @@ public sealed partial class MainWindow : Window
         {
             int idx = i;
             var r = _currentRules[i];
-            var row = new Border { Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"], CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 8, 12, 8) };
+            var row = new Border { Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"], CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 9, 12, 9) };
             var g = new Grid { ColumnSpacing = 10 };
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+            var (bg, fg) = r.Kind.ToUpperInvariant() switch
+            {
+                "VS" => (Color.FromArgb(36, 139, 92, 246), Color.FromArgb(255, 167, 139, 250)),
+                "IB" => (Color.FromArgb(36, 245, 158, 11), Color.FromArgb(255, 251, 191, 36)),
+                _ => (Color.FromArgb(36, 59, 130, 246), Color.FromArgb(255, 96, 165, 250))
+            };
+
             var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            left.Children.Add(MakePill(r.Kind, bg, fg));
             left.Children.Add(new TextBlock { Text = r.Name, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-            left.Children.Add(new TextBlock { Text = $"{r.Kind} · {r.Hash}", FontSize = 11, Opacity = 0.62, VerticalAlignment = VerticalAlignment.Center });
+            left.Children.Add(new TextBlock { Text = r.Hash, FontSize = 11, FontFamily = new FontFamily("Consolas"), Opacity = 0.65, VerticalAlignment = VerticalAlignment.Center });
 
             var sw = new ToggleSwitch { IsOn = r.Enabled, OnContent = "生效", OffContent = "停用", MinWidth = 0 };
             sw.Toggled += async (_, _) =>
@@ -518,11 +544,27 @@ public sealed partial class MainWindow : Window
         }
         foreach (var m in mods)
         {
-            var row = new Border { Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"], CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 8, 12, 8) };
-            var g = new Grid();
+            var row = new Border { Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"], CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 9, 12, 9) };
+            var g = new Grid { ColumnSpacing = 10 };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            g.Children.Add(new TextBlock { Text = m.Name, FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
+
+            var badge = new Border
+            {
+                Width = 28,
+                Height = 28,
+                CornerRadius = new CornerRadius(6),
+                Background = new SolidColorBrush(m.Enabled ? Color.FromArgb(36, 139, 92, 246) : Color.FromArgb(24, 148, 163, 184)),
+                Child = new FontIcon
+                {
+                    FontFamily = (FontFamily)Application.Current.Resources["SymbolThemeFontFamily"],
+                    Glyph = "\uE74C",
+                    FontSize = 13,
+                    Foreground = new SolidColorBrush(m.Enabled ? Color.FromArgb(255, 167, 139, 250) : Color.FromArgb(255, 148, 163, 184))
+                }
+            };
+            var nameTb = new TextBlock { Text = m.Name, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
             var sw = new ToggleSwitch { IsOn = m.Enabled, OnContent = "启用", OffContent = "禁用", MinWidth = 0 };
             sw.Toggled += async (_, _) =>
             {
@@ -532,8 +574,9 @@ public sealed partial class MainWindow : Window
                     await LoadGameConfigAsync(_lastGameInfo.TargetDir);
                 }
             };
-            Grid.SetColumn(sw, 1);
-            g.Children.Add(sw);
+            Grid.SetColumn(nameTb, 1);
+            Grid.SetColumn(sw, 2);
+            g.Children.Add(badge); g.Children.Add(nameTb); g.Children.Add(sw);
             row.Child = g;
             ModsListPanel.Children.Add(row);
         }
@@ -564,14 +607,17 @@ public sealed partial class MainWindow : Window
         }
         foreach (var f in d.Files)
         {
-            var row = new Border { Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"], CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 8, 12, 8) };
-            var g = new Grid();
+            var row = new Border { Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"], CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 9, 12, 9) };
+            var g = new Grid { ColumnSpacing = 10 };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            g.Children.Add(new TextBlock { Text = f.Name, FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
-            var sz = new TextBlock { Text = FormatBytes(f.SizeBytes), FontSize = 11, Opacity = 0.72, VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(sz, 1);
-            g.Children.Add(sz);
+            g.Children.Add(new FontIcon { FontFamily = (FontFamily)Application.Current.Resources["SymbolThemeFontFamily"], Glyph = "\uF012", FontSize = 15, Foreground = new SolidColorBrush(Color.FromArgb(255, 96, 165, 250)), VerticalAlignment = VerticalAlignment.Center });
+            var nameTb = new TextBlock { Text = f.Name, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            var szPill = MakePill(FormatBytes(f.SizeBytes), Color.FromArgb(30, 59, 130, 246), Color.FromArgb(255, 96, 165, 250));
+            Grid.SetColumn(nameTb, 1);
+            Grid.SetColumn(szPill, 2);
+            g.Children.Add(nameTb); g.Children.Add(szPill);
             row.Child = g;
             CacheFilesList.Children.Add(row);
         }
@@ -626,25 +672,57 @@ public sealed partial class MainWindow : Window
         foreach (var item in _gamesHistory.ToList())
         {
             var card = new Border { Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"], CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 10, 12, 10) };
-            var g = new Grid { ColumnSpacing = 10 };
+            var g = new Grid { ColumnSpacing = 12 };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var mid = new StackPanel { Spacing = 2 };
-            mid.Children.Add(new TextBlock { Text = $"{item.DisplayName}  ·  {item.Engine} · {item.GraphicsApi} · {item.Arch}", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            mid.Children.Add(new TextBlock { Text = $"{item.TargetDir} · {item.LastUpdated}", FontSize = 11, Opacity = 0.65, TextTrimming = TextTrimming.CharacterEllipsis });
+            var gameIcon = new Border
+            {
+                Width = 36,
+                Height = 36,
+                CornerRadius = new CornerRadius(8),
+                Background = new SolidColorBrush(item.Deployed ? Color.FromArgb(36, 16, 185, 129) : Color.FromArgb(36, 59, 130, 246)),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new FontIcon
+                {
+                    FontFamily = (FontFamily)Application.Current.Resources["SymbolThemeFontFamily"],
+                    Glyph = "\uE7FC",
+                    FontSize = 16,
+                    Foreground = new SolidColorBrush(item.Deployed ? Color.FromArgb(255, 52, 211, 153) : Color.FromArgb(255, 96, 165, 250))
+                }
+            };
+
+            var mid = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            titleRow.Children.Add(new TextBlock { Text = item.DisplayName, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            titleRow.Children.Add(MakePill(item.Engine, Color.FromArgb(36, 59, 130, 246), Color.FromArgb(255, 96, 165, 250)));
+            titleRow.Children.Add(MakePill($"{item.GraphicsApi} · {item.Arch}", Color.FromArgb(36, 6, 182, 212), Color.FromArgb(255, 34, 211, 238)));
+            titleRow.Children.Add(item.Deployed
+                ? MakePill("已部署", Color.FromArgb(36, 16, 185, 129), Color.FromArgb(255, 52, 211, 153))
+                : MakePill("未部署", Color.FromArgb(36, 245, 158, 11), Color.FromArgb(255, 251, 191, 36)));
+            mid.Children.Add(titleRow);
+            mid.Children.Add(new TextBlock { Text = $"{item.TargetDir}  ·  {item.LastUpdated}", FontSize = 11, Opacity = 0.65, TextTrimming = TextTrimming.CharacterEllipsis });
 
             var acts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-            var loadBtn = new Button { Content = "载入", Padding = new Thickness(10, 4, 10, 4) };
+            var loadBtn = new Button { Content = "载入", Padding = new Thickness(11, 5, 11, 5) };
             loadBtn.Click += async (_, _) => { MainNav.SelectedItem = NavDeployItem; GameDirBox.Text = item.InputDir; await RunDetectAsync(item.InputDir); };
-            var openBtn = new Button { Content = "目录", Padding = new Thickness(10, 4, 10, 4) };
+            var launchBtn = new Button { Content = "启动", Padding = new Thickness(10, 5, 10, 5) };
+            launchBtn.IsEnabled = !string.IsNullOrWhiteSpace(item.ExeName) && File.Exists(Path.Combine(item.TargetDir, item.ExeName));
+            launchBtn.Click += (_, _) =>
+            {
+                var full = Path.Combine(item.TargetDir, item.ExeName);
+                if (File.Exists(full)) try { Process.Start(new ProcessStartInfo { FileName = full, WorkingDirectory = item.TargetDir, UseShellExecute = true }); } catch { }
+            };
+            var openBtn = new Button { Content = "目录", Padding = new Thickness(10, 5, 10, 5) };
             openBtn.Click += (_, _) => OpenInExplorer(item.TargetDir);
-            var delBtn = new Button { Content = "移除", Padding = new Thickness(10, 4, 10, 4) };
+            var delBtn = new Button { Content = "移除", Padding = new Thickness(10, 5, 10, 5) };
             delBtn.Click += (_, _) => { _gamesHistory.RemoveAll(x => x.TargetDir == item.TargetDir); _store.SaveGamesHistory(_gamesHistory); RenderGamesHistory(); };
-            acts.Children.Add(loadBtn); acts.Children.Add(openBtn); acts.Children.Add(delBtn);
+            acts.Children.Add(loadBtn); acts.Children.Add(launchBtn); acts.Children.Add(openBtn); acts.Children.Add(delBtn);
 
-            Grid.SetColumn(acts, 1);
-            g.Children.Add(mid); g.Children.Add(acts);
+            Grid.SetColumn(mid, 1);
+            Grid.SetColumn(acts, 2);
+            g.Children.Add(gameIcon); g.Children.Add(mid); g.Children.Add(acts);
             card.Child = g;
             GamesHistoryList.Children.Add(card);
         }
