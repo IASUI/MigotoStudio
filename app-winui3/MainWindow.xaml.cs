@@ -108,6 +108,7 @@ public sealed partial class MainWindow : Window
         RootGrid.ActualThemeChanged += (_, _) => SyncTitleBarColors();
         SyncTitleBarColors();
         SelfUpdateService.CleanupResidualUpdateTemp(_cacheDir);
+        SelfUpdateService.SyncInstalledAppRegistryVersion(CurrentVersion);
 
         NativeCore.EnableProgressCallback();
         NativeCore.ProgressChanged += OnNativeProgressChanged;

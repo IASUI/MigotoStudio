@@ -22,6 +22,7 @@ PrivilegesRequired=lowest
 OutputDir=..\dist
 OutputBaseFilename=MigotoStudio-Setup-win-x64
 SetupIconFile=..\app-winui3\Assets\MigotoStudio.ico
+UninstallDisplayName={#MyAppName}
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/fast
 SolidCompression=yes

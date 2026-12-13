@@ -1,3 +1,4 @@
+using Microsoft.Win32;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -7,6 +8,20 @@ namespace MigotoStudio;
 
 internal static class SelfUpdateService
 {
+    private const string UninstallRegSubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{8E9B3F21-4C5A-4D7E-9A12-3D11F0A8B6C1}_is1";
+
+    public static void SyncInstalledAppRegistryVersion(string currentVersion)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(UninstallRegSubKey, writable: true);
+            if (key is null) return;
+            key.SetValue("DisplayName", "MigotoStudio", RegistryValueKind.String);
+            key.SetValue("DisplayVersion", currentVersion, RegistryValueKind.String);
+        }
+        catch { }
+    }
+
     public static void CleanupResidualUpdateTemp(string cacheDir)
     {
         try
