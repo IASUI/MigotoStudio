@@ -88,20 +88,47 @@ jobs:
       - name: Assemble Clean Distribution Layout
         shell: pwsh
         run: |
+          $keepDirs = @("zh-CN", "en-US", "Assets")
           foreach ($dir in @("dist/portable", "dist/standalone")) {
-            New-Item -ItemType Directory -Force -Path "$dir/native","$dir/cache","$dir/data" | Out-Null
+            $appDir = "$dir/app"
+            New-Item -ItemType Directory -Force -Path "$dir/native" | Out-Null
             Copy-Item "target/release/MigotoStudio.exe" "$dir/MigotoStudio.exe" -Force
             Copy-Item "target/release/migotostudio_core.dll" "$dir/native/migotostudio_core.dll" -Force
             Copy-Item "overlay-cpp/build-x64/Release/MigotoStudioOverlay.dll" "$dir/native/MigotoStudioOverlay_x64.dll" -Force
             Copy-Item "overlay-cpp/build-x86/Release/MigotoStudioOverlay.dll" "$dir/native/MigotoStudioOverlay_x86.dll" -Force
+            Get-ChildItem -Path $appDir -Directory | ForEach-Object {
+              if ($_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+)*$' -and ($keepDirs -notcontains $_.Name)) {
+                Remove-Item $_.FullName -Recurse -Force
+              }
+            }
+            Get-ChildItem -Path $appDir -Filter "*.pdb" -Recurse | Remove-Item -Force -ErrorAction SilentlyContinue
           }
 
-      - name: Package Portable, Standalone & Setup Installer
+      - name: Package Setup Installer, Portable & Standalone ZIP
         shell: pwsh
         run: |
-          7z a -tzip -mx=5 dist/MigotoStudio-Portable-win-x64.zip ./dist/portable/*
-          7z a -tzip -mx=5 dist/MigotoStudio-Standalone-win-x64.zip ./dist/standalone/*
+          # 1. 先构建标准安装程序（不含 .portable 标记，走系统规范目录 + 卸载可选清理）
           iscc /DMyAppVersion=${{ steps.ver.outputs.base }} installer/MigotoStudio.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # 2. 再写入 .portable 标记后分别打包 Portable 与 Standalone 绿色版
+          Set-Content -Path "dist/portable/.portable" -Value "MigotoStudio portable mode marker" -Encoding UTF8
+          Set-Content -Path "dist/standalone/.portable" -Value "MigotoStudio portable mode marker" -Encoding UTF8
+          7z a -tzip -mx=5 -mmt=on dist/MigotoStudio-Portable-win-x64.zip ./dist/portable/*
+          7z a -tzip -mx=5 -mmt=on dist/MigotoStudio-Standalone-win-x64.zip ./dist/standalone/*
+
+          # 3. 生成无重复项的 SHA256SUMS.txt
+          $artifacts = @(
+            "MigotoStudio-Setup-win-x64.exe",
+            "MigotoStudio-Portable-win-x64.zip",
+            "MigotoStudio-Standalone-win-x64.zip"
+          )
+          $lines = @()
+          foreach ($f in $artifacts) {
+            $hash = (Get-FileHash "dist/$f" -Algorithm SHA256).Hash.ToLower()
+            $lines += "$hash  $f"
+          }
+          $lines | Out-File -FilePath "dist/SHA256SUMS.txt" -Encoding ascii
 
       - name: Attest Build Provenance
         if: startsWith(github.ref, 'refs/tags/v')
@@ -111,6 +138,7 @@ jobs:
             dist/MigotoStudio-Setup-win-x64.exe
             dist/MigotoStudio-Portable-win-x64.zip
             dist/MigotoStudio-Standalone-win-x64.zip
+            dist/SHA256SUMS.txt
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -126,12 +154,12 @@ jobs:
           ### 核心特性
           - **智能双引擎自动适配**：自动解析 PE 架构与图形接口，虚幻引擎自动穿透定位 ``Binaries\Win64\*-Win64-Shipping.exe``；DX11 自动配置 **3Dmigoto + 毛玻璃面板**，UE5 / DX12 / Vulkan 自动配置 **ReShade Full Add-on + ShaderToggler**。
           - **游戏内半透明毛玻璃控制台（零原版绿字）**：实时高斯模糊毛玻璃侧栏，按 ``Insert`` 呼出，支持 PS/VS/IB 排查、一键永久隐藏并保存、Mods 开关、立体 3D 调节，**下次进游戏自动载入**。
-          - **绿色便携与三档发行**：全部缓存与配置落程序目录 ``.\cache`` 与 ``.\data``，不写 C 盘。
+          - **双模式规范目录 + 可保留迁移**：标准安装版默认走 ``%APPDATA%`` / ``%LOCALAPPDATA%``，绿色版自带 ``.portable`` 标记自包含在程序目录；支持在设置页随时自定义存储目录并一键无损迁移。
 
           ### 下载说明
-          - ``MigotoStudio-Setup-win-x64.exe``：标准安装版（推荐，缺失运行库自动按需补装）
-          - ``MigotoStudio-Standalone-win-x64.zip``：零依赖独立绿色版（解压即用）
-          - ``MigotoStudio-Portable-win-x64.zip``：精简绿色版（复用系统运行库）
+          - ``MigotoStudio-Setup-win-x64.exe``：标准安装版（推荐，缺失运行库自动按需补装、卸载可选彻底清理）
+          - ``MigotoStudio-Standalone-win-x64.zip``：零依赖独立绿色版（含 ``.portable`` 标记，解压即用）
+          - ``MigotoStudio-Portable-win-x64.zip``：精简绿色版（含 ``.portable`` 标记，复用系统运行库）
           "@
           $notesFile = "dist/release_notes.md"
           $notes | Set-Content -Encoding UTF8 $notesFile
@@ -140,6 +168,7 @@ jobs:
             "dist/MigotoStudio-Setup-win-x64.exe",
             "dist/MigotoStudio-Portable-win-x64.zip",
             "dist/MigotoStudio-Standalone-win-x64.zip",
+            "dist/SHA256SUMS.txt",
             "--title", "MigotoStudio $tag",
             "--notes-file", $notesFile)
           if ($isPre) { $args += "--prerelease" }

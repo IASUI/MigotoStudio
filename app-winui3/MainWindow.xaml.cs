@@ -43,10 +43,11 @@ public sealed partial class MainWindow : Window
     }
 
     private readonly string _installRoot;
-    private readonly string _cacheDir;
-    private readonly string _dataDir;
     private readonly string _nativeDir;
-    private readonly LocalStoreService _store;
+    private string _cacheDir = "";
+    private string _dataDir = "";
+    private ResolvedStoragePaths _storagePaths = null!;
+    private LocalStoreService _store = null!;
 
     private UserSettings _settings = new();
     private List<ManagedGameRecord> _gamesHistory = [];
@@ -89,10 +90,8 @@ public sealed partial class MainWindow : Window
         this.InitializeComponent();
 
         _installRoot = ResolveInstallRoot();
-        _cacheDir = Path.Combine(_installRoot, "cache");
-        _dataDir = Path.Combine(_installRoot, "data");
         _nativeDir = Path.Combine(_installRoot, "native");
-        _store = new LocalStoreService(_dataDir);
+        ApplyResolvedStoragePaths(autoMigrateLegacy: true);
 
         VersionBadge.Text = $"v{CurrentVersion}";
         AboutTitleText.Text = $"MigotoStudio v{CurrentVersion}";
@@ -725,6 +724,125 @@ public sealed partial class MainWindow : Window
         if (_isInitializing) return;
         _settings.MirrorPrefix = MirrorBox.Text?.Trim() ?? "";
         _store.SaveSettings(_settings);
+    }
+
+    private void ApplyResolvedStoragePaths(bool autoMigrateLegacy)
+    {
+        _storagePaths = StoragePathService.ResolvePaths(_installRoot, autoMigrateLegacy);
+        _dataDir = _storagePaths.DataDir;
+        _cacheDir = _storagePaths.CacheDir;
+        _store = new LocalStoreService(_dataDir);
+        UpdateStorageSettingsUi();
+    }
+
+    private void UpdateStorageSettingsUi()
+    {
+        if (StorageModeBadgeText is null || StoragePathSummaryText is null) return;
+        bool hasCustom = !string.IsNullOrWhiteSpace(_storagePaths.CustomDataRoot);
+        StorageModeBadgeText.Text = hasCustom
+            ? "自定义目录"
+            : (_storagePaths.IsPortable ? "便携模式 (.portable)" : "标准安装模式");
+        StoragePathSummaryText.Text = $"配置：{_dataDir}\n缓存：{_cacheDir}";
+        if (ResetDataDirBtn is not null) ResetDataDirBtn.IsEnabled = hasCustom;
+        if (CachePageSubtitleText is not null)
+        {
+            CachePageSubtitleText.Text = hasCustom
+                ? $"当前使用自定义存储目录：{_storagePaths.CustomDataRoot}（可在「设置与关于」中随时更改）"
+                : (_storagePaths.IsPortable
+                    ? "当前为便携模式：配置与缓存均保存在程序目录内（.\\data 与 .\\cache）"
+                    : "当前为标准安装模式：配置存 %APPDATA%\\MigotoStudio，缓存存 %LOCALAPPDATA%\\MigotoStudio\\Cache（可在设置页自定义并迁移）");
+        }
+    }
+
+    private async void ChangeDataDir_Click(object sender, RoutedEventArgs e)
+    {
+        var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.ComputerFolder };
+        picker.FileTypeFilter.Add("*");
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder is null) return;
+        await PromptAndMigrateStorageAsync(folder.Path, isResetToDefault: false);
+    }
+
+    private async void ResetDataDir_Click(object sender, RoutedEventArgs e)
+    {
+        await PromptAndMigrateStorageAsync(null, isResetToDefault: true);
+    }
+
+    private void OpenDataDir_Click(object sender, RoutedEventArgs e) => OpenInExplorer(_dataDir);
+
+    private async Task PromptAndMigrateStorageAsync(string? newCustomRoot, bool isResetToDefault)
+    {
+        var preserveCheck = new CheckBox
+        {
+            Content = "迁入保留：目标目录已有配置/缓存时直接保留（仅补齐缺失文件）",
+            IsChecked = true
+        };
+        var keepSrcCheck = new CheckBox
+        {
+            Content = "保留原目录中的旧文件（仅复制，不删除原目录文件）",
+            IsChecked = true
+        };
+        var targetLabel = isResetToDefault
+            ? (_storagePaths.IsPortable ? Path.Combine(_installRoot, "data / cache") : "%APPDATA% / %LOCALAPPDATA%\\MigotoStudio")
+            : newCustomRoot!;
+
+        var panel = new StackPanel { Spacing = 10 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"即将把配置与缓存存储目录切换至：\n{targetLabel}",
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 13
+        });
+        panel.Children.Add(preserveCheck);
+        panel.Children.Add(keepSrcCheck);
+
+        var dlg = new ContentDialog
+        {
+            Title = isResetToDefault ? "恢复默认存储目录并迁移" : "更改数据与缓存目录并迁移",
+            Content = panel,
+            PrimaryButtonText = "立即迁移并生效",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = this.Content.XamlRoot
+        };
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+
+        var oldData = _dataDir;
+        var oldCache = _cacheDir;
+        bool preserveExisting = preserveCheck.IsChecked == true;
+        bool keepSource = keepSrcCheck.IsChecked == true;
+
+        try
+        {
+            // Persist current in-memory state before migrating
+            _store.SaveSettings(_settings);
+            _store.SaveGamesHistory(_gamesHistory);
+
+            StoragePathService.SaveCustomDataRoot(_storagePaths.PointerPath, newCustomRoot);
+            var nextPaths = StoragePathService.ResolvePaths(_installRoot, autoMigrateLegacy: false);
+
+            await Task.Run(() => StoragePathService.MigrateStorage(
+                oldData, oldCache, nextPaths.DataDir, nextPaths.CacheDir,
+                preserveExisting, keepSource));
+
+            ApplyResolvedStoragePaths(autoMigrateLegacy: false);
+            _isInitializing = true;
+            LoadLocalState();
+            _isInitializing = false;
+            ApplyThemeFromSettings();
+            RenderGamesHistory();
+            await RefreshCacheInfoAsync();
+
+            AppendLog($"存储目录已切换并迁移至：配置={_dataDir}，缓存={_cacheDir}");
+            SetUserStatus("success", "存储目录迁移完成", "已免重启立即生效",
+                $"✓ 新配置目录：{_dataDir}",
+                $"✓ 新缓存目录：{_cacheDir}");
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"迁移存储目录失败: {ex.Message}");
+        }
     }
 
     private void MirrorPresetDirect_Click(object sender, RoutedEventArgs e) => MirrorBox.Text = "";

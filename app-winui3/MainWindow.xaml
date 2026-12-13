@@ -453,7 +453,7 @@
                     <StackPanel Spacing="16">
                         <StackPanel Spacing="2">
                             <TextBlock Text="缓存与游戏库" Style="{ThemeResource TitleTextBlockStyle}" FontSize="24" />
-                            <TextBlock Text="所有核心缓存与游戏记录均保存在程序目录内（.\cache 与 .\data），绿色便携不写 C 盘" FontSize="12" Opacity="0.68" />
+                            <TextBlock x:Name="CachePageSubtitleText" Text="管理本地组件缓存池与已识别的游戏记录，可在「设置与关于」中随时自定义并迁移存储目录" FontSize="12" Opacity="0.68" />
                         </StackPanel>
 
                         <Grid ColumnSpacing="12">
@@ -543,6 +543,36 @@
                                         <x:String>测试版 (Beta · 抢鲜体验)</x:String>
                                     </ComboBox>
                                 </Grid>
+                            </Border>
+
+                            <!-- 数据与缓存存储目录（双模式 + 自定义目录与无损迁移） -->
+                            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="16,13">
+                                <StackPanel Spacing="10">
+                                    <Grid ColumnSpacing="14">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Width="36" Height="36" CornerRadius="8" Background="#2410B981" VerticalAlignment="Center">
+                                            <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xEDA2;" FontSize="16" Foreground="#34D399" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock Text="数据与缓存存储目录" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                <Border Background="#243B82F6" CornerRadius="10" Padding="8,1" VerticalAlignment="Center">
+                                                    <TextBlock x:Name="StorageModeBadgeText" Text="标准安装模式" FontSize="11" FontWeight="SemiBold" Foreground="#60A5FA" />
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock x:Name="StoragePathSummaryText" Text="正在读取当前存储目录..." FontSize="12" Opacity="0.68" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <Button Content="更改目录并迁移" Style="{ThemeResource AccentButtonStyle}" Padding="11,5" FontSize="12" Click="ChangeDataDir_Click" />
+                                            <Button x:Name="ResetDataDirBtn" Content="恢复默认" Padding="10,5" FontSize="12" Click="ResetDataDir_Click" />
+                                            <Button Content="打开" Padding="10,5" FontSize="12" Click="OpenDataDir_Click" />
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
                             </Border>
                         </StackPanel>
 
