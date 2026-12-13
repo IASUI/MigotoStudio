@@ -1,0 +1,4 @@
+LIBRARY MigotoStudioOverlay
+EXPORTS
+    D3D11CreateDevice=_Proxy_D3D11CreateDevice@40
+    D3D11CreateDeviceAndSwapChain=_Proxy_D3D11CreateDeviceAndSwapChain@48
