@@ -431,20 +431,45 @@ public sealed partial class MainWindow : Window
     {
         var dir = GameDirBox.Text.Trim();
         if (string.IsNullOrEmpty(dir)) return;
-        var keepCheck = new CheckBox { Content = "保留 Mods 目录与已保存的隐藏规则", IsChecked = true };
-        var dlg = new ContentDialog
+        try
         {
-            Title = "确认卸载并还原游戏目录？",
-            Content = keepCheck,
-            PrimaryButtonText = "确认卸载",
-            CloseButtonText = "取消",
-            XamlRoot = this.Content.XamlRoot
-        };
-        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+            var keepCheck = new CheckBox { Content = "保留 Mods 目录与已保存的隐藏规则", IsChecked = true };
+            var dlg = new ContentDialog
+            {
+                Title = "确认卸载并还原游戏目录？",
+                Content = keepCheck,
+                PrimaryButtonText = "确认卸载",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = this.Content.XamlRoot
+            };
+            if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
 
-        var res = await Task.Run(() => NativeCore.Uninstall(new UninstallRequestDto(dir, keepCheck.IsChecked == true)));
-        AppendLog(res.Ok ? (res.Data ?? "已卸载") : $"卸载失败: {res.Error}");
-        await RunDetectAsync(dir);
+            bool keepModsAndRules = keepCheck.IsChecked == true;
+            SetBusy(true, "正在卸载注入文件并还原游戏目录...");
+            var res = await Task.Run(() => NativeCore.Uninstall(new UninstallRequestDto(dir, keepModsAndRules)));
+            if (res.Ok)
+            {
+                AppendLog(res.Data ?? "已卸载还原。");
+                SetUserStatus("success", "卸载还原完成", $"完成时间 {DateTime.Now:HH:mm:ss}",
+                    $"✓ {res.Data ?? "已清理核心注入文件"}");
+            }
+            else
+            {
+                AppendLog($"卸载失败: {res.Error}");
+                SetUserStatus("error", "卸载失败", res.Error ?? "", $"✕ {res.Error ?? "未知错误"}");
+            }
+            await RunDetectAsync(dir);
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"卸载过程异常: {ex.Message}");
+            SetUserStatus("error", "卸载异常", ex.Message, $"✕ {ex.Message}");
+        }
+        finally
+        {
+            SetBusy(false);
+        }
     }
 
     // ==================== 规则与 Mod 页面 ====================

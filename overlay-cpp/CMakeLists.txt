@@ -42,6 +42,7 @@ endif()
 add_library(MigotoStudioOverlay SHARED
   src/dllmain.cpp
   src/profile_store.cpp
+  src/shader_tracker.cpp
   src/glass_blur.cpp
   src/overlay_ui.cpp
   ${PROXY_DEF_FILE}

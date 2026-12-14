@@ -11,6 +11,7 @@
 #include <imgui_impl_dx11.h>
 
 #include "profile_store.h"
+#include "shader_tracker.h"
 #include "glass_blur.h"
 #include "overlay_ui.h"
 
@@ -19,7 +20,6 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 using PFN_D3D11CreateDevice = HRESULT(WINAPI*)(
     IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT,
     ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
-
 using PFN_D3D11CreateDeviceAndSwapChain = HRESULT(WINAPI*)(
     IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT,
     const DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**, ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
@@ -28,6 +28,14 @@ using PFN_CreateSwapChain = HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory*, IUnknown*
 using PFN_CreateSwapChainForHwnd = HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory2*, IUnknown*, HWND, const DXGI_SWAP_CHAIN_DESC1*, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC*, IDXGIOutput*, IDXGISwapChain1**);
 using PFN_Present = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 using PFN_ResizeBuffers = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
+
+using PFN_CreateVertexShader = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const void*, SIZE_T, ID3D11ClassLinkage*, ID3D11VertexShader**);
+using PFN_CreatePixelShader = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const void*, SIZE_T, ID3D11ClassLinkage*, ID3D11PixelShader**);
+using PFN_PSSetShader = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11PixelShader*, ID3D11ClassInstance* const*, UINT);
+using PFN_VSSetShader = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11VertexShader*, ID3D11ClassInstance* const*, UINT);
+using PFN_IASetIndexBuffer = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Buffer*, DXGI_FORMAT, UINT);
+using PFN_DrawIndexed = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, INT);
+using PFN_Draw = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT);
 
 static HMODULE g_selfMod = nullptr;
 static HMODULE g_realD3D11 = nullptr;
@@ -38,8 +46,18 @@ static PFN_CreateSwapChainForHwnd g_origCreateSwapChainForHwnd = nullptr;
 static PFN_Present g_origPresent = nullptr;
 static PFN_ResizeBuffers g_origResizeBuffers = nullptr;
 
+static PFN_CreateVertexShader g_origCreateVS = nullptr;
+static PFN_CreatePixelShader g_origCreatePS = nullptr;
+static PFN_PSSetShader g_origPSSetShader = nullptr;
+static PFN_VSSetShader g_origVSSetShader = nullptr;
+static PFN_IASetIndexBuffer g_origIASetIB = nullptr;
+static PFN_DrawIndexed g_origDrawIndexed = nullptr;
+static PFN_Draw g_origDraw = nullptr;
+
 static std::mutex g_hookMutex;
 static bool g_mhInited = false;
+static bool g_deviceHooked = false;
+static bool g_ctxHooked = false;
 static bool g_factoryHooked = false;
 static bool g_swapChainHooked = false;
 static bool g_storeInited = false;
@@ -49,10 +67,15 @@ static WNDPROC g_origWndProc = nullptr;
 static Microsoft::WRL::ComPtr<ID3D11Device> g_device;
 static Microsoft::WRL::ComPtr<ID3D11DeviceContext> g_ctx;
 static Microsoft::WRL::ComPtr<ID3D11RenderTargetView> g_rtv;
+static Microsoft::WRL::ComPtr<ID3D11RasterizerState> g_wireframeRs;
 
 static bool g_imguiInited = false;
 static bool g_panelOpen = false;
+static thread_local bool g_inOverlayRender = false;
+static ULONGLONG g_lastFrameTick = 0;
+
 static ProfileStore g_store;
+static ShaderTracker g_tracker;
 static GlassBlurRenderer g_blur;
 static OverlayUI g_ui;
 
@@ -65,6 +88,7 @@ static void EnsureStoreLoaded() {
         auto pos = p.find_last_of(L"\\/");
         if (pos != std::wstring::npos) {
             g_store.InitFromModuleDir(p.substr(0, pos));
+            g_tracker.SyncSavedRules(g_store.profile);
         }
     }
 }
@@ -82,17 +106,120 @@ static void EnsureRealD3D11() {
 }
 
 static void EnsureMinHook() {
-    if (!g_mhInited) {
-        if (MH_Initialize() == MH_OK) {
-            g_mhInited = true;
+    if (!g_mhInited && MH_Initialize() == MH_OK) {
+        g_mhInited = true;
+    }
+}
+
+// ==================== Native DX11 Shader & Draw Hooks ====================
+static HRESULT STDMETHODCALLTYPE HookedCreateVS(
+    ID3D11Device* dev, const void* bytecode, SIZE_T len, ID3D11ClassLinkage* linkage, ID3D11VertexShader** ppVS) {
+    HRESULT hr = g_origCreateVS(dev, bytecode, len, linkage, ppVS);
+    if (SUCCEEDED(hr) && ppVS && *ppVS) {
+        g_tracker.RegisterVertexShader(*ppVS, bytecode, len);
+    }
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE HookedCreatePS(
+    ID3D11Device* dev, const void* bytecode, SIZE_T len, ID3D11ClassLinkage* linkage, ID3D11PixelShader** ppPS) {
+    HRESULT hr = g_origCreatePS(dev, bytecode, len, linkage, ppPS);
+    if (SUCCEEDED(hr) && ppPS && *ppPS) {
+        g_tracker.RegisterPixelShader(*ppPS, bytecode, len);
+    }
+    return hr;
+}
+
+static void STDMETHODCALLTYPE HookedPSSetShader(
+    ID3D11DeviceContext* ctx, ID3D11PixelShader* ps, ID3D11ClassInstance* const* ci, UINT num) {
+    if (!g_inOverlayRender) g_tracker.OnPSSetShader(ps);
+    g_origPSSetShader(ctx, ps, ci, num);
+}
+
+static void STDMETHODCALLTYPE HookedVSSetShader(
+    ID3D11DeviceContext* ctx, ID3D11VertexShader* vs, ID3D11ClassInstance* const* ci, UINT num) {
+    if (!g_inOverlayRender) g_tracker.OnVSSetShader(vs);
+    g_origVSSetShader(ctx, vs, ci, num);
+}
+
+static void STDMETHODCALLTYPE HookedIASetIB(
+    ID3D11DeviceContext* ctx, ID3D11Buffer* ib, DXGI_FORMAT fmt, UINT offset) {
+    if (!g_inOverlayRender) g_tracker.OnIASetIndexBuffer(ib, fmt);
+    g_origIASetIB(ctx, ib, fmt, offset);
+}
+
+static void STDMETHODCALLTYPE HookedDrawIndexed(
+    ID3D11DeviceContext* ctx, UINT idxCount, UINT startIdx, INT baseVtx) {
+    if (g_inOverlayRender) {
+        g_origDrawIndexed(ctx, idxCount, startIdx, baseVtx);
+        return;
+    }
+    if (g_tracker.ShouldSkipCurrentDraw()) return;
+
+    if (g_tracker.wireframeMode && g_wireframeRs) {
+        Microsoft::WRL::ComPtr<ID3D11RasterizerState> prevRs;
+        ctx->RSGetState(&prevRs);
+        ctx->RSSetState(g_wireframeRs.Get());
+        g_origDrawIndexed(ctx, idxCount, startIdx, baseVtx);
+        ctx->RSSetState(prevRs.Get());
+        return;
+    }
+    g_origDrawIndexed(ctx, idxCount, startIdx, baseVtx);
+}
+
+static void STDMETHODCALLTYPE HookedDraw(
+    ID3D11DeviceContext* ctx, UINT vtxCount, UINT startVtx) {
+    if (g_inOverlayRender) {
+        g_origDraw(ctx, vtxCount, startVtx);
+        return;
+    }
+    if (g_tracker.ShouldSkipCurrentDraw()) return;
+    g_origDraw(ctx, vtxCount, startVtx);
+}
+
+static void HookDeviceAndContext(ID3D11Device* dev, ID3D11DeviceContext* ctx) {
+    std::lock_guard<std::mutex> lk(g_hookMutex);
+    EnsureMinHook();
+    if (!g_mhInited) return;
+
+    if (dev && !g_deviceHooked) {
+        void** v = *reinterpret_cast<void***>(dev);
+        if (v) {
+            if (MH_CreateHook(v[12], reinterpret_cast<void*>(&HookedCreateVS), reinterpret_cast<void**>(&g_origCreateVS)) == MH_OK)
+                MH_EnableHook(v[12]);
+            if (MH_CreateHook(v[15], reinterpret_cast<void*>(&HookedCreatePS), reinterpret_cast<void**>(&g_origCreatePS)) == MH_OK)
+                MH_EnableHook(v[15]);
+            g_deviceHooked = true;
+        }
+    }
+
+    if (ctx && !g_ctxHooked) {
+        void** c = *reinterpret_cast<void***>(ctx);
+        if (c) {
+            if (MH_CreateHook(c[9], reinterpret_cast<void*>(&HookedPSSetShader), reinterpret_cast<void**>(&g_origPSSetShader)) == MH_OK)
+                MH_EnableHook(c[9]);
+            if (MH_CreateHook(c[11], reinterpret_cast<void*>(&HookedVSSetShader), reinterpret_cast<void**>(&g_origVSSetShader)) == MH_OK)
+                MH_EnableHook(c[11]);
+            if (MH_CreateHook(c[12], reinterpret_cast<void*>(&HookedDrawIndexed), reinterpret_cast<void**>(&g_origDrawIndexed)) == MH_OK)
+                MH_EnableHook(c[12]);
+            if (MH_CreateHook(c[13], reinterpret_cast<void*>(&HookedDraw), reinterpret_cast<void**>(&g_origDraw)) == MH_OK)
+                MH_EnableHook(c[13]);
+            if (MH_CreateHook(c[19], reinterpret_cast<void*>(&HookedIASetIB), reinterpret_cast<void**>(&g_origIASetIB)) == MH_OK)
+                MH_EnableHook(c[19]);
+            g_ctxHooked = true;
         }
     }
 }
 
 static LRESULT CALLBACK HookedWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (msg == WM_KEYDOWN && wParam == VK_INSERT) {
-        g_panelOpen = !g_panelOpen;
-        return 0;
+    if (msg == WM_KEYDOWN) {
+        if (wParam == (WPARAM)g_ui.toggleVk) {
+            g_panelOpen = !g_panelOpen;
+            return 0;
+        }
+        if (wParam == VK_NUMPAD1) { g_tracker.StepPrev(); return 0; }
+        if (wParam == VK_NUMPAD2) { g_tracker.StepNext(); return 0; }
+        if (wParam == VK_NUMPAD0) { g_tracker.ToggleCompareOriginal(); return 0; }
     }
     if (g_panelOpen && g_imguiInited) {
         if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam)) {
@@ -123,9 +250,23 @@ static HRESULT STDMETHODCALLTYPE HookedResizeBuffers(
 static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT SyncInterval, UINT Flags) {
     EnsureStoreLoaded();
 
+    ULONGLONG now = GetTickCount64();
+    float dt = (g_lastFrameTick > 0 && now > g_lastFrameTick) ? ((now - g_lastFrameTick) / 1000.0f) : 0.016f;
+    g_lastFrameTick = now;
+    g_tracker.OnEndFrame(dt);
+
     if (!g_imguiInited && sc) {
         if (SUCCEEDED(sc->GetDevice(IID_PPV_ARGS(&g_device))) && g_device) {
             g_device->GetImmediateContext(&g_ctx);
+            HookDeviceAndContext(g_device.Get(), g_ctx.Get());
+
+            // Pre-create wireframe rasterizer state
+            D3D11_RASTERIZER_DESC rsd = {};
+            rsd.FillMode = D3D11_FILL_WIREFRAME;
+            rsd.CullMode = D3D11_CULL_NONE;
+            rsd.DepthClipEnable = TRUE;
+            g_device->CreateRasterizerState(&rsd, &g_wireframeRs);
+
             DXGI_SWAP_CHAIN_DESC sd = {};
             if (SUCCEEDED(sc->GetDesc(&sd)) && sd.OutputWindow && IsWindow(sd.OutputWindow)) {
                 g_gameHwnd = sd.OutputWindow;
@@ -140,7 +281,7 @@ static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT SyncInte
 
                 const char* yahei = "C:\\Windows\\Fonts\\msyh.ttc";
                 if (GetFileAttributesA(yahei) != INVALID_FILE_ATTRIBUTES) {
-                    io.Fonts->AddFontFromFileTTF(yahei, 16.0f, nullptr, io.Fonts->GetGlyphRangesChineseFull());
+                    io.Fonts->AddFontFromFileTTF(yahei, 15.5f, nullptr, io.Fonts->GetGlyphRangesChineseFull());
                 }
 
                 ImGui_ImplWin32_Init(g_gameHwnd);
@@ -151,7 +292,8 @@ static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT SyncInte
         }
     }
 
-    if (g_imguiInited && g_panelOpen && g_device && g_ctx) {
+    if (g_imguiInited && (g_panelOpen || g_tracker.showMiniFpsHud) && g_device && g_ctx) {
+        g_inOverlayRender = true;
         if (!g_rtv) CreateRenderTarget(sc);
         Microsoft::WRL::ComPtr<ID3D11Texture2D> bb;
         ID3D11ShaderResourceView* blurSrv = nullptr;
@@ -162,14 +304,19 @@ static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT SyncInte
             bb->GetDesc(&d);
             sw = (float)d.Width;
             sh = (float)d.Height;
-            blurSrv = g_blur.RenderBlur(g_device.Get(), g_ctx.Get(), bb.Get(), g_store.profile.glass_blur);
+            if (g_panelOpen) {
+                blurSrv = g_blur.RenderBlur(g_device.Get(), g_ctx.Get(), bb.Get(), g_store.profile.glass_blur);
+            }
         }
 
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
 
-        g_ui.Render(g_store, blurSrv, sw, sh, g_panelOpen);
+        g_ui.RenderMiniHud(g_tracker);
+        if (g_panelOpen) {
+            g_ui.Render(g_store, g_tracker, blurSrv, sw, sh, g_panelOpen);
+        }
 
         ImGui::Render();
         if (g_rtv) {
@@ -177,6 +324,7 @@ static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT SyncInte
             g_ctx->OMSetRenderTargets(1, rtvs, nullptr);
             ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
         }
+        g_inOverlayRender = false;
     }
 
     return g_origPresent(sc, SyncInterval, Flags);
@@ -222,7 +370,6 @@ static HRESULT STDMETHODCALLTYPE HookedCreateSwapChainForHwnd(
     return hr;
 }
 
-/// Safely hook the real IDXGIFactory obtained from the game's real ID3D11Device (ZERO dummy devices!).
 static void HookFactoryFromDevice(ID3D11Device* dev) {
     if (!dev) return;
     std::lock_guard<std::mutex> lk(g_hookMutex);
@@ -260,6 +407,7 @@ extern "C" HRESULT WINAPI Proxy_D3D11CreateDevice(
     if (!g_origCreateDevice) return E_FAIL;
     HRESULT hr = g_origCreateDevice(pAdapter, DriverType, Software, Flags, pFeatureLevels, FeatureLevels, SDKVersion, ppDevice, pFeatureLevel, ppImmediateContext);
     if (SUCCEEDED(hr) && ppDevice && *ppDevice) {
+        HookDeviceAndContext(*ppDevice, ppImmediateContext ? *ppImmediateContext : nullptr);
         HookFactoryFromDevice(*ppDevice);
     }
     return hr;
@@ -274,6 +422,9 @@ extern "C" HRESULT WINAPI Proxy_D3D11CreateDeviceAndSwapChain(
     if (!g_origCreateDeviceAndSwapChain) return E_FAIL;
     HRESULT hr = g_origCreateDeviceAndSwapChain(pAdapter, DriverType, Software, Flags, pFeatureLevels, FeatureLevels, SDKVersion, pSwapChainDesc, ppSwapChain, ppDevice, pFeatureLevel, ppImmediateContext);
     if (SUCCEEDED(hr)) {
+        if (ppDevice && *ppDevice) {
+            HookDeviceAndContext(*ppDevice, ppImmediateContext ? *ppImmediateContext : nullptr);
+        }
         if (ppSwapChain && *ppSwapChain) {
             HookSwapChainInstance(*ppSwapChain);
         } else if (ppDevice && *ppDevice) {
@@ -292,6 +443,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
             MH_DisableHook(MH_ALL_HOOKS);
             MH_Uninitialize();
         }
+        g_wireframeRs.Reset();
         g_blur.Shutdown();
     }
     return TRUE;

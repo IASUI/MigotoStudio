@@ -1,22 +1,33 @@
 #pragma once
 #include <windows.h>
 #include <d3d11.h>
+#include <string>
 #include "profile_store.h"
+#include "shader_tracker.h"
 
 class OverlayUI {
 public:
-    void ApplyFrostedTheme(float opacity);
-    void Render(ProfileStore& store, ID3D11ShaderResourceView* blurSrv, float screenW, float screenH, bool& isOpen);
+    void Render(
+        ProfileStore& store,
+        ShaderTracker& tracker,
+        ID3D11ShaderResourceView* blurSrv,
+        float screenW,
+        float screenH,
+        bool& isOpen);
+
+    void RenderMiniHud(const ShaderTracker& tracker);
+
+    int dockSide = 1; // 1 = Right (default), 0 = Left
+    int toggleVk = VK_INSERT;
 
 private:
-    int m_activeTab = 0; // 0=排查, 1=规则与Mod, 2=渲染与3D, 3=设置
-    int m_huntKind = 0;  // 0=PS, 1=VS, 2=IB
-    char m_hashBuf[64] = {};
-    char m_noteBuf[128] = {};
+    int m_activeTab = 0; // 0=排查, 1=规则, 2=画面, 3=设置
     std::string m_toast;
     double m_toastUntil = 0.0;
 
-    void SendVKey(WORD vk);
-    void CaptureHashFromClipboard();
     void SetToast(const std::string& msg);
+    static bool GlassToggle(const char* id, const char* label, bool* v);
+    static bool GlassSlider(const char* id, const char* label, float* v, float vmin, float vmax, const char* fmt);
+    static bool GlassSegmented(const char* id, const char* const* labels, int count, int* current, float totalW);
+    static bool GlassButton(const char* label, float w, float h, bool primary = false, bool activeTint = false);
 };
