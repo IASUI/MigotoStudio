@@ -162,9 +162,11 @@ internal static class StoragePathService
         if (PathsEqual(oldDir, newDir) || !Directory.Exists(oldDir))
             return;
 
-        CopyDirectoryFiles(oldDir, newDir, preserveTargetExisting, skipFileName);
+        string fullOld = Path.GetFullPath(oldDir).TrimEnd('\\', '/');
+        string fullNew = Path.GetFullPath(newDir).TrimEnd('\\', '/');
+        CopyDirectoryFiles(fullOld, fullNew, preserveTargetExisting, skipFileName, fullNew);
         if (!keepSourceFiles)
-            CleanDirectoryExcept(oldDir, skipFileName);
+            CleanDirectoryExcept(fullOld, skipFileName, fullNew);
     }
 
     private static bool PathsEqual(string a, string b)
@@ -179,7 +181,8 @@ internal static class StoragePathService
         string srcDir,
         string dstDir,
         bool preserveTargetExisting,
-        string? skipFileName = null)
+        string? skipFileName = null,
+        string? excludeSubtree = null)
     {
         Directory.CreateDirectory(dstDir);
         foreach (var file in Directory.GetFiles(srcDir))
@@ -190,16 +193,22 @@ internal static class StoragePathService
             var dstFile = Path.Combine(dstDir, name);
             if (preserveTargetExisting && File.Exists(dstFile))
                 continue;
-            File.Copy(file, dstFile, overwrite: !preserveTargetExisting);
+            try
+            {
+                File.Copy(file, dstFile, overwrite: !preserveTargetExisting);
+            }
+            catch { }
         }
         foreach (var sub in Directory.GetDirectories(srcDir))
         {
+            if (excludeSubtree is not null && PathsEqual(sub, excludeSubtree))
+                continue;
             var name = Path.GetFileName(sub);
-            CopyDirectoryFiles(sub, Path.Combine(dstDir, name), preserveTargetExisting);
+            CopyDirectoryFiles(sub, Path.Combine(dstDir, name), preserveTargetExisting, null, excludeSubtree);
         }
     }
 
-    private static void CleanDirectoryExcept(string dir, string? skipFileName = null)
+    private static void CleanDirectoryExcept(string dir, string? skipFileName = null, string? excludeSubtree = null)
     {
         try
         {
@@ -212,6 +221,8 @@ internal static class StoragePathService
             }
             foreach (var sub in Directory.GetDirectories(dir))
             {
+                if (excludeSubtree is not null && PathsEqual(sub, excludeSubtree))
+                    continue;
                 try { Directory.Delete(sub, recursive: true); } catch { }
             }
         }

@@ -911,8 +911,8 @@ public sealed partial class MainWindow : Window
         };
         var keepSrcCheck = new CheckBox
         {
-            Content = "保留原目录中的旧文件（仅复制，不删除原目录文件）",
-            IsChecked = true
+            Content = "保留原目录中的旧文件（取消勾选则迁移后自动清理原目录文件）",
+            IsChecked = !isReset
         };
 
         var panel = new StackPanel { Spacing = 10 };
@@ -975,7 +975,16 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            ApplyResolvedStoragePaths(autoMigrateLegacy: false);
             AppendLog($"迁移{kindName}失败: {ex.Message}");
+            var errDlg = new ContentDialog
+            {
+                Title = $"{kindName}迁移异常",
+                Content = $"目录指针已更新，但部分文件迁移时发生异常：\n{ex.Message}",
+                CloseButtonText = "知道了",
+                XamlRoot = this.Content.XamlRoot
+            };
+            await errDlg.ShowAsync();
         }
     }
 

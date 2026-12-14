@@ -15,10 +15,35 @@ use crate::models::{CacheFileEntry, CacheInfo, DeployRequest, GameConfigDto, Ini
 
 const THREEDMIGOTO_RELEASE_ZIP: &str =
     "https://github.com/bo3b/3Dmigoto/releases/download/1.3.16/3Dmigoto-1.3.16.zip";
-const SHADERTOGGLER_ADDON64_URL: &str =
-    "https://github.com/FransBouma/ShaderToggler/releases/download/v1.2.1/ShaderToggler.addon64";
-const SHADERTOGGLER_ADDON32_URL: &str =
-    "https://github.com/FransBouma/ShaderToggler/releases/download/v1.2.1/ShaderToggler.addon32";
+const SHADERTOGGLER_X64_ZIP_URL: &str =
+    "https://github.com/FransBouma/ShaderToggler/releases/download/1.2.2/ShaderToggler_v122.zip";
+const SHADERTOGGLER_X86_ZIP_URL: &str =
+    "https://github.com/FransBouma/ShaderToggler/releases/download/1.2.2/ShaderToggler_x86_101.zip";
+
+fn extract_shadertoggler_zip(zip_path: &Path, target_dir: &Path) -> Result<String> {
+    let f = File::open(zip_path).context("无法打开 ShaderToggler 压缩包")?;
+    let mut archive = ZipArchive::new(f)?;
+    let mut extracted_addon = String::new();
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        if entry.is_dir() { continue; }
+        let file_name = Path::new(entry.name())
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let lower = file_name.to_ascii_lowercase();
+        if lower.ends_with(".addon64") || lower.ends_with(".addon32") || lower.ends_with(".addon") {
+            let out_path = target_dir.join(&file_name);
+            let mut out = File::create(&out_path)?;
+            io::copy(&mut entry, &mut out)?;
+            extracted_addon = file_name;
+        }
+    }
+    if extracted_addon.is_empty() {
+        bail!("ShaderToggler 压缩包中未找到 .addon 插件文件");
+    }
+    Ok(extracted_addon)
+}
 
 fn extract_3dmigoto_arch(zip_path: &Path, target_dir: &Path, is_x86: bool) -> Result<()> {
     let f = File::open(zip_path).context("无法打开 3Dmigoto 压缩包")?;
@@ -174,21 +199,21 @@ pub fn deploy_game(req: &DeployRequest) -> Result<String> {
     };
 
     if chosen_backend == "shadertoggler" {
-        // Deploy ShaderToggler addon + pre-configured ShaderToggler.ini (DX12 / Vulkan / UE5)
-        let (addon_url, addon_name) = if is_x86 {
-            (SHADERTOGGLER_ADDON32_URL, "ShaderToggler.addon32")
+        // Deploy ShaderToggler addon from official ZIP + pre-configured ShaderToggler.ini (DX12 / Vulkan / UE5)
+        let (zip_url, zip_name) = if is_x86 {
+            (SHADERTOGGLER_X86_ZIP_URL, "ShaderToggler_x86_101.zip")
         } else {
-            (SHADERTOGGLER_ADDON64_URL, "ShaderToggler.addon64")
+            (SHADERTOGGLER_X64_ZIP_URL, "ShaderToggler_v122.zip")
         };
 
-        let cached_addon = download_to_cache(
-            addon_url,
+        let cached_zip = download_to_cache(
+            zip_url,
             &cache_dir,
-            addon_name,
+            zip_name,
             &req.mirror_prefix,
-            "正在下载 ShaderToggler 插件",
+            "正在下载 ShaderToggler 插件包",
         )?;
-        fs::copy(&cached_addon, target_dir.join(addon_name))?;
+        let addon_name = extract_shadertoggler_zip(&cached_zip, &target_dir)?;
 
         let st_ini = target_dir.join("ShaderToggler.ini");
         if !st_ini.exists() {
@@ -201,9 +226,9 @@ pub fn deploy_game(req: &DeployRequest) -> Result<String> {
         save_overlay_profile(&target_dir, &prof)?;
 
         let reshade_note = if info.has_reshade {
-            "已检测到 ReShade，ShaderToggler 插件已自动就位。"
+            format!("已检测到 ReShade，{} 已自动部署就位。", addon_name)
         } else {
-            "已部署 ShaderToggler.addon 与启动自动生效配置；若该目录尚未安装 ReShade (Full Add-on 版)，请在工作台一键打开官方下载页安装至该目录。"
+            format!("已部署 {} 与启动自动生效配置；若该目录尚未安装 ReShade (Full Add-on 版)，请在工作台点「ReShade 官网」安装至该目录。", addon_name)
         };
         return Ok(format!(
             "已为 {} ({} · {}) 部署 ShaderToggler 方案（目标目录：{}）。\n{}",
