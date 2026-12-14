@@ -7,6 +7,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <mutex>
+#include <atomic>
 
 #include "profile_store.h"
 
@@ -69,6 +70,11 @@ public:
     bool showMiniFpsHud = false;
     bool isDx12Backend = false;
 
+    // DX12 hook diagnostics (shown in the panel so a silent hook failure is never invisible again)
+    std::atomic<uint32_t> dx12PsoRegistered{0};
+    std::atomic<uint32_t> dx12SetPsoCalls{0};
+    std::atomic<uint32_t> dx12DrawCalls{0};
+
 private:
     bool EvalSkipLocked(const std::string& ps, const std::string& vs, const std::string& ib);
 
@@ -102,6 +108,7 @@ private:
     bool m_comparingOriginal = false;
     std::string m_lockedHuntHash;
 
+    float m_emptySeconds = 0.0f;
     uint32_t m_curDraws = 0;
     uint32_t m_curSkipped = 0;
     FrameStats m_stats;

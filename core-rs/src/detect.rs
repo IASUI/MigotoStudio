@@ -204,10 +204,7 @@ pub fn detect_game(raw_input: &str) -> Result<GameInfo> {
     let d3d11_dll = target_dir.join("d3d11.dll");
     let has_3dmigoto = d3dx_ini.exists() && d3d11_dll.exists();
     let has_dxgi_overlay = target_dir.join(".migotostudio_dxgi").exists() && target_dir.join("dxgi.dll").exists();
-    let has_overlay = has_dxgi_overlay
-        || target_dir.join("MigotoStudioOverlay.dll").exists()
-        || target_dir.join("MigotoStudioOverlay_x64.dll").exists()
-        || target_dir.join("MigotoStudioOverlay_x86.dll").exists();
+    let has_overlay = has_dxgi_overlay || (has_3dmigoto && target_dir.join("MigotoStudioOverlay.dll").exists());
     let has_reshade = target_dir.join("ReShade.ini").exists() || (target_dir.join("dxgi.dll").exists() && !has_dxgi_overlay);
     let has_shader_toggler = target_dir.join("ShaderToggler.addon64").exists()
         || target_dir.join("ShaderToggler.addon32").exists()

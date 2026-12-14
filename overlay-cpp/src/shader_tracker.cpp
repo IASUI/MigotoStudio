@@ -86,6 +86,7 @@ void ShaderTracker::RegisterDx12Pso(
     const void* psBytecode, size_t psLen,
     const void* vsBytecode, size_t vsLen) {
     if (!pso) return;
+    dx12PsoRegistered++;
     std::string psH = (psBytecode && psLen > 0) ? FormatHash(ComputeFnv1a64(psBytecode, psLen)) : "";
     std::string vsH = (vsBytecode && vsLen > 0) ? FormatHash(ComputeFnv1a64(vsBytecode, vsLen)) : "";
     std::lock_guard<std::mutex> lk(m_mutex);
@@ -94,6 +95,7 @@ void ShaderTracker::RegisterDx12Pso(
 
 void ShaderTracker::OnDx12SetPipelineState(ID3D12GraphicsCommandList* cmdList, ID3D12PipelineState* pso) {
     if (!cmdList) return;
+    dx12SetPsoCalls++;
     std::lock_guard<std::mutex> lk(m_mutex);
     auto& st = m_dx12CmdStates[cmdList];
     if (!pso) {
@@ -111,8 +113,7 @@ void ShaderTracker::OnDx12SetPipelineState(ID3D12GraphicsCommandList* cmdList, I
         st.ps = buf;
         st.vs.clear();
     }
-    if (!st.ps.empty()) m_curFramePsSet.insert(st.ps);
-    if (!st.vs.empty()) m_curFrameVsSet.insert(st.vs);
+
 }
 
 void ShaderTracker::OnDx12IASetIndexBuffer(ID3D12GraphicsCommandList* cmdList, const D3D12_INDEX_BUFFER_VIEW* view) {
@@ -127,7 +128,7 @@ void ShaderTracker::OnDx12IASetIndexBuffer(ID3D12GraphicsCommandList* cmdList, c
     char buf[24];
     std::snprintf(buf, sizeof(buf), "ib_%08llx", static_cast<unsigned long long>(key & 0xFFFFFFFFULL));
     st.ib = buf;
-    m_curFrameIbSet.insert(st.ib);
+
 }
 
 void ShaderTracker::OnDx12CommandListReset(ID3D12GraphicsCommandList* cmdList) {
@@ -163,18 +164,31 @@ bool ShaderTracker::ShouldSkipCurrentDraw() {
 }
 
 bool ShaderTracker::ShouldSkipDx12Draw(ID3D12GraphicsCommandList* cmdList) {
+    dx12DrawCalls++;
     std::lock_guard<std::mutex> lk(m_mutex);
     auto it = m_dx12CmdStates.find(cmdList);
     if (it == m_dx12CmdStates.end()) {
         m_curDraws++;
         return false;
     }
-    return EvalSkipLocked(it->second.ps, it->second.vs, it->second.ib);
+    const auto& state = it->second;
+    // Only offer shaders from actual draws, not compute passes or unused bindings.
+    if (!state.ps.empty()) m_curFramePsSet.insert(state.ps);
+    if (!state.vs.empty()) m_curFrameVsSet.insert(state.vs);
+    if (!state.ib.empty()) m_curFrameIbSet.insert(state.ib);
+    return EvalSkipLocked(state.ps, state.vs, state.ib);
 }
 
 void ShaderTracker::OnEndFrame(float deltaSec) {
     std::lock_guard<std::mutex> lk(m_mutex);
 
+    // Some engines present more often than they record command lists.
+    // Retain the last populated snapshot briefly across empty presents.
+    if (isDx12Backend && m_curDraws == 0 && (m_emptySeconds += deltaSec) < 0.25f) {
+        m_stats.drawCalls = m_stats.skippedDraws = 0;
+        return;
+    }
+    if (m_curDraws) m_emptySeconds = 0.0f;
     m_snapshotPs.assign(m_curFramePsSet.begin(), m_curFramePsSet.end());
     m_snapshotVs.assign(m_curFrameVsSet.begin(), m_curFrameVsSet.end());
     m_snapshotIb.assign(m_curFrameIbSet.begin(), m_curFrameIbSet.end());

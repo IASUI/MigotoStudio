@@ -178,6 +178,40 @@ fn deploy_overlay_dll(target_dir: &Path, native_dir: &Path, is_x86: bool) -> Res
     Ok(true)
 }
 
+const PARKED_DX11: &str = ".migotostudio-d3d11.disabled";
+const DXGI_MARKER: &str = ".migotostudio_dxgi";
+
+fn is_managed_dx11(dir: &Path) -> bool {
+    dir.join("MigotoStudioOverlay.dll").is_file() &&
+        fs::read_to_string(dir.join("d3dx.ini")).unwrap_or_default().lines().any(|line|
+            line.split_once('=').is_some_and(|(k,v)| k.trim().eq_ignore_ascii_case("proxy_d3d11")
+                && v.trim().eq_ignore_ascii_case("MigotoStudioOverlay.dll")))
+}
+
+// Suspend just the managed DX11 entry point. Keep mods, profiles and INI files.
+fn suspend_dx11(dir: &Path) -> Result<bool> {
+    let dll = dir.join("d3d11.dll");
+    if !dll.exists() || !is_managed_dx11(dir) { return Ok(false); }
+    let parked = dir.join(PARKED_DX11);
+    if parked.exists() { bail!("发现两份 DX11 核心，请检查目录，已保留原文件。"); }
+    fs::rename(dll, parked).context("暂停 DX11 失败，请先退出游戏")?;
+    Ok(true)
+}
+
+fn suspend_dx12(dir: &Path) -> Result<()> {
+    let marker = dir.join(DXGI_MARKER);
+    if !marker.exists() { return Ok(()); }
+    if fs::read_to_string(&marker)?.trim() != "MigotoStudio DXGI Overlay" {
+        bail!("DXGI 文件来源不明，已保留。");
+    }
+    let dll = dir.join("dxgi.dll");
+    if dll.exists() { fs::remove_file(&dll).context("切换 DX12 失败，请先退出游戏")?; }
+    fs::remove_file(marker)?;
+    let backup = dir.join("dxgi_orig_proxy.dll");
+    if backup.exists() { fs::rename(backup, dll)?; }
+    Ok(())
+}
+
 pub fn deploy_game(req: &DeployRequest) -> Result<String> {
     reset_cancel();
     let info = detect_game(&req.game_dir)?;
@@ -214,12 +248,26 @@ pub fn deploy_game(req: &DeployRequest) -> Result<String> {
         let dxgi_dst = target_dir.join("dxgi.dll");
         let marker = target_dir.join(".migotostudio_dxgi");
         let dxgi_backup = target_dir.join("dxgi_orig_proxy.dll");
-        if dxgi_dst.exists() && !marker.exists() && !dxgi_backup.exists() {
-            fs::rename(&dxgi_dst, &dxgi_backup)?;
+        let external = dxgi_dst.exists() && !marker.exists();
+        if external && dxgi_backup.exists() { bail!("已有 DXGI 备份，无法安全覆盖第三方文件。"); }
+        let parked = suspend_dx11(&target_dir)?;
+        let staged = target_dir.join(".migotostudio-dxgi.tmp");
+        let result = (|| -> Result<()> {
+            fs::copy(&src, &staged)?;
+            if external { fs::rename(&dxgi_dst, &dxgi_backup)?; }
+            fs::write(&marker, "MigotoStudio DXGI Overlay\r\n")?;
+            fs::rename(&staged, &dxgi_dst)?;
+            Ok(())
+        })();
+        if let Err(err) = result {
+            let _ = fs::remove_file(staged);
+            if parked { fs::rename(target_dir.join(PARKED_DX11), target_dir.join("d3d11.dll"))?; }
+            if !dxgi_dst.exists() {
+                let _ = fs::remove_file(marker);
+                if external { fs::rename(dxgi_backup, dxgi_dst)?; }
+            }
+            return Err(err.context("部署 DX12 失败，请退出游戏再试"));
         }
-
-        fs::copy(&src, &dxgi_dst).with_context(|| format!("部署原生 DX12 面板失败: {}", dxgi_dst.display()))?;
-        fs::write(&marker, "MigotoStudio DXGI Overlay\r\n")?;
 
         let existing_prof = load_overlay_profile(&target_dir);
         let prof = build_profile_from_request(req, &existing_prof);
@@ -290,7 +338,10 @@ pub fn deploy_game(req: &DeployRequest) -> Result<String> {
         proxy_chain_dll = Some("d3d11_orig_proxy.dll".to_string());
     }
 
-    if req.force_reinstall || !info.has_3dmigoto {
+    let parked = target_dir.join(PARKED_DX11);
+    let resume = parked.is_file() && !d3d11_path.exists();
+    if resume { fs::rename(&parked, &d3d11_path)?; }
+    if req.force_reinstall || (!info.has_3dmigoto && !resume) {
         let zip_path = download_to_cache(
             THREEDMIGOTO_RELEASE_ZIP,
             &cache_dir,
@@ -322,6 +373,7 @@ pub fn deploy_game(req: &DeployRequest) -> Result<String> {
     save_overlay_profile(&target_dir, &prof)?;
     write_hidden_rules_ini(&target_dir, &prof)?;
 
+    suspend_dx12(&target_dir)?;
     let overlay_msg = if overlay_deployed {
         "游戏内半透明毛玻璃控制台已部署（零绿字，按 Insert 呼出）"
     } else if req.enable_overlay {
@@ -413,7 +465,7 @@ pub fn uninstall_game(req: &UninstallRequest) -> Result<String> {
     let target_dir = PathBuf::from(&info.target_dir);
 
     let files_to_remove = [
-        "d3d11.dll",
+        PARKED_DX11,
         "d3dcompiler_46.dll",
         "nvapi64.dll",
         "nvapi.dll",
@@ -423,6 +475,7 @@ pub fn uninstall_game(req: &UninstallRequest) -> Result<String> {
         "ShaderToggler.addon64",
         "ShaderToggler.addon32",
     ];
+    if info.has_3dmigoto { fs::remove_file(target_dir.join("d3d11.dll"))?; }
     for f in files_to_remove {
         let p = target_dir.join(f);
         if p.exists() {
@@ -431,15 +484,7 @@ pub fn uninstall_game(req: &UninstallRequest) -> Result<String> {
     }
 
     // Remove DX12 dxgi.dll overlay only if it was deployed by MigotoStudio
-    let dxgi_marker = target_dir.join(".migotostudio_dxgi");
-    if dxgi_marker.exists() {
-        let _ = fs::remove_file(target_dir.join("dxgi.dll"));
-        let _ = fs::remove_file(&dxgi_marker);
-        let dxgi_backup = target_dir.join("dxgi_orig_proxy.dll");
-        if dxgi_backup.exists() {
-            let _ = fs::rename(&dxgi_backup, target_dir.join("dxgi.dll"));
-        }
-    }
+    suspend_dx12(&target_dir)?;
 
     // Restore original third-party d3d11.dll if we chained it
     let backup_proxy = target_dir.join("d3d11_orig_proxy.dll");
@@ -498,4 +543,24 @@ pub fn clear_cache(cache_dir_str: &str) -> Result<String> {
     }
     fs::create_dir_all(&pkg_dir)?;
     Ok("本地缓存池已清空。".into())
+}
+
+#[cfg(test)]
+mod switching_tests {
+    use super::*;
+    #[test]
+    fn preserves_foreign_dll_and_parks_managed_dx11_only() {
+        let dir = std::env::temp_dir().join(format!("migoto-switch-{}",std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("d3d11.dll"), "original").unwrap();
+        assert!(!suspend_dx11(&dir).unwrap());
+        fs::write(dir.join("d3dx.ini"), "proxy_d3d11 = MigotoStudioOverlay.dll").unwrap();
+        fs::write(dir.join("MigotoStudioOverlay.dll"), "overlay").unwrap();
+        assert!(suspend_dx11(&dir).unwrap());
+        assert_eq!(fs::read_to_string(dir.join(PARKED_DX11)).unwrap(),"original");
+        fs::write(dir.join("dxgi.dll"), "foreign").unwrap();
+        suspend_dx12(&dir).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("dxgi.dll")).unwrap(),"foreign");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

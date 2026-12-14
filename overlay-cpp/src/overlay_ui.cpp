@@ -416,6 +416,11 @@ void OverlayUI::Render(
 
             DrawTextCrisp(dl, ImVec2(cp.x + 12, cp.y + 11), IM_COL32(255, 255, 255, 255), idxBuf);
             std::string hashDisplay = curHash.empty() ? "点击下方「上个 / 下个」实时隐藏预览" : ("Hash: " + curHash);
+            if (total == 0 && tracker.isDx12Backend) {
+                hashDisplay = "DX12  注册 " + std::to_string(tracker.dx12PsoRegistered.load())
+                    + "  绑定 " + std::to_string(tracker.dx12SetPsoCalls.load())
+                    + "  绘制 " + std::to_string(tracker.dx12DrawCalls.load());
+            }
             DrawTextCrisp(
                 dl,
                 ImVec2(cp.x + 12, cp.y + 36),
@@ -445,7 +450,9 @@ void OverlayUI::Render(
 
             const char* cta = alreadySaved ? "已在永久隐藏清单中##save" : "永久隐藏并保存（下次启动自动生效）##save";
             if (GlassButton(cta, contentW, 40.0f, !alreadySaved, alreadySaved, VecIcon::Check)) {
-                if (!curHash.empty()) {
+                if (curHash.rfind("pso_", 0) == 0) {
+                    SetToast("此项只有临时标识，不能跨启动保存");
+                } else if (!curHash.empty()) {
                     const char* kStr = (kind == 0) ? "PS" : (kind == 1 ? "VS" : "IB");
                     char autoName[64];
                     std::snprintf(autoName, sizeof(autoName), "隐藏 %s #%zu", kStr, store.profile.hidden_rules.size() + 1);

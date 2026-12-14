@@ -120,6 +120,7 @@ public sealed partial class MainWindow : Window
 
         _ = RefreshCacheInfoAsync();
         RenderGamesHistory();
+        _ = RefreshDeploymentHistoryAsync();
         _ = CheckAppUpdateAsync(silentIfLatest: true);
     }
 
@@ -289,7 +290,7 @@ public sealed partial class MainWindow : Window
             var info = res.Data;
             _lastGameInfo = info;
             StatApiArchText.Text = $"{info.GraphicsApi} · {info.Arch}";
-            bool isDeployed = info.Has3DMigoto || info.HasShaderToggler || info.HasOverlay;
+            bool isDeployed = IsDeployed(info);
             var deployedText = info.Has3DMigoto
                 ? "3Dmigoto 已装"
                 : (info.HasOverlay ? "原生 DX12 面板已装" : (info.HasShaderToggler ? "ShaderToggler 已装" : "未部署"));
@@ -667,6 +668,41 @@ public sealed partial class MainWindow : Window
         await RefreshCacheInfoAsync();
     }
 
+    private static bool IsDeployed(GameInfoDto info) =>
+        info.Has3DMigoto || info.HasShaderToggler || info.HasOverlay;
+
+    private async Task RefreshDeploymentHistoryAsync()
+    {
+        // Recheck existing records without changing their order or last-use time.
+        var snapshot = _gamesHistory.ToArray();
+        var states = await Task.Run(() => snapshot.Select(game =>
+        {
+            try
+            {
+                if (!Directory.Exists(game.TargetDir)) return (bool?)null;
+                var result = NativeCore.DetectGame(game.TargetDir);
+                if (result.Ok && result.Data is { } data &&
+                    string.Equals(game.TargetDir, data.TargetDir, StringComparison.OrdinalIgnoreCase))
+                    return IsDeployed(data);
+            }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
+            return null;
+        }).ToArray());
+        bool changed = false;
+        for (int i = 0; i < snapshot.Length; i++)
+        {
+            var game = snapshot[i];
+            if (states[i] is not bool status || status == game.Deployed || !_gamesHistory.Contains(game)) continue;
+            game.Deployed = status;
+            changed = true;
+        }
+        if (changed)
+        {
+            _store.SaveGamesHistory(_gamesHistory);
+            RenderGamesHistory();
+        }
+    }
+
     private void UpsertGameHistory(GameInfoDto info)
     {
         var name = Path.GetFileName(info.InputDir.TrimEnd('\\', '/'));
@@ -682,7 +718,7 @@ public sealed partial class MainWindow : Window
             GraphicsApi = info.GraphicsApi,
             Arch = info.Arch,
             Backend = info.RecommendedBackend,
-            Deployed = info.Has3DMigoto || info.HasShaderToggler,
+            Deployed = IsDeployed(info),
             LastUpdated = DateTime.Now.ToString("yyyy-MM-dd HH:mm")
         });
         if (_gamesHistory.Count > 20) _gamesHistory = _gamesHistory.Take(20).ToList();

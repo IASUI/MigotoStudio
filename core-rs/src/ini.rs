@@ -4,7 +4,9 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::models::{HiddenRule, IniEntry, ModEntry, OverlayProfile};
+#[cfg(test)]
+use crate::models::HiddenRule;
+use crate::models::{IniEntry, ModEntry, OverlayProfile};
 
 /// Strip UTF-8 BOM and parse all `[Section] Key = Value` entries cleanly.
 pub fn parse_ini_entries(content: &str) -> Vec<IniEntry> {
@@ -163,8 +165,17 @@ pub fn load_overlay_profile(target_dir: &Path) -> OverlayProfile {
 
 pub fn save_overlay_profile(target_dir: &Path, profile: &OverlayProfile) -> Result<()> {
     let p = target_dir.join("migotostudio_profile.json");
-    let json = serde_json::to_string_pretty(profile)?;
-    fs::write(p, json)?;
+    // The in-game panel owns additional options (e.g. ue_tweaks).
+    // A desktop redeploy must not erase them.
+    let mut current = serde_json::to_value(profile)?;
+    if let Ok(raw) = fs::read(&p) {
+        if let Ok(serde_json::Value::Object(previous)) = serde_json::from_slice(&raw) {
+            if let Some(fields) = current.as_object_mut() {
+                for (key, value) in previous { fields.entry(key).or_insert(value); }
+            }
+        }
+    }
+    fs::write(p, serde_json::to_string_pretty(&current)?)?;
     Ok(())
 }
 
@@ -241,5 +252,22 @@ mod tests {
         assert!(ini.contains("hash = 4d92a10f"));
         assert!(ini.contains("handling = skip"));
         let _ = fs::remove_dir_all(&tmp);
+    }
+}
+
+#[cfg(test)]
+mod profile_roundtrip {
+    use super::*;
+    #[test]
+    fn preserves_panel_only_options() {
+        let dir = std::env::temp_dir().join(format!("migoto-profile-{}",std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let p = dir.join("migotostudio_profile.json");
+        fs::write(&p,r#"{"ue_tweaks":{"disable_fog":true},"enabled":false}"#).unwrap();
+        save_overlay_profile(&dir, &OverlayProfile::default()).unwrap();
+        let actual: serde_json::Value = serde_json::from_slice(&fs::read(&p).unwrap()).unwrap();
+        assert_eq!(actual["ue_tweaks"]["disable_fog"],true);
+        assert_eq!(actual["enabled"],true);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

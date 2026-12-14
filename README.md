@@ -6,7 +6,7 @@
 
 **现代 Windows 11 原生 3Dmigoto & ShaderToggler 一键部署与游戏内无绿字毛玻璃控制台**
 
-基于 **WinUI 3 (.NET 8)** + **Rust 原生内核** + **C++ DX11 毛玻璃覆层** 构建 · 自动适配 DX11 / UE4 / UE5 (DX12) · 绿色便携不写 C 盘
+基于 **WinUI 3 (.NET 8)** + **Rust 原生内核** + **C++ DX11 / DX12 毛玻璃覆层** 构建 · 自动适配 DX11 / UE4 / UE5 (DX12) · 绿色便携不写 C 盘
 
 [![Release](https://img.shields.io/github/v/release/IASUI/MigotoStudio?style=flat-square&color=3B82F6&label=最新版本)](https://github.com/IASUI/MigotoStudio/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/IASUI/MigotoStudio/release.yml?branch=main&style=flat-square&label=构建状态)](https://github.com/IASUI/MigotoStudio/actions)
@@ -27,7 +27,7 @@
 
 | 特性 | 说明 |
 | :--- | :--- |
-| **🧠 自动引擎与双后端智能决策** | 自动解析 PE 头与导入表识别架构（x64/x86）与图形 API（DX11 / DX12 / Vulkan），识别虚幻引擎自动穿透定位 `Binaries\Win64\*-Win64-Shipping.exe`：**DX11 自动配 3Dmigoto + 毛玻璃面板**，**UE5 / DX12 / Vulkan 自动配 ReShade Full Add-on + ShaderToggler**，并支持虚幻一键 `-dx11` 启动。 |
+| **引擎识别与部署** | 识别架构、图形接口与虚幻引擎主程序。DX11 推荐 3Dmigoto，DX12 推荐原生面板，Vulkan 推荐 ReShade Full Add-on 和 ShaderToggler。游戏库会识别已部署的原生 DX12 组件。 |
 | **🧊 游戏内半透明毛玻璃控制台（零绿字）** | 静默屏蔽原版亮绿色调试字（`hunting=2` + `show_warnings=0`），按 `Insert` 在画面右侧呼出 344px 窄幅实时高斯模糊毛玻璃侧栏：支持 **PS / VS / IB 实时切换排查 → 对比原画 → 一键永久隐藏并保存**、已保存规则开关、Mod 开关与立体 3D 调节，**下次启动游戏自动载入**。 |
 | **🔗 自动 DLL 链式共存 & 无损卸载** | 检测到目录已有 `d3d11.dll`（如 ReShade / SpecialK）时自动备份并配置 `[System] proxy_d3d11` 链式加载，绝不暴力覆盖；卸载可一键安全还原。 |
 | **📦 程序目录本地缓存（不写 C 盘）** | 所有核心组件包、配置与游戏库均保存在程序目录 `.\cache\` 与 `.\data\`，同版本只下一次，支持系统代理与镜像加速。 |
@@ -37,7 +37,7 @@
 
 ## 📥 下载与安装
 
-前往 [**GitHub Releases**](https://github.com/IASUI/MigotoStudio/releases) 按需选择任意一种发行版（Windows 10 1809+ / Windows 11 x64）：
+前往 [**GitHub Releases**](https://github.com/IASUI/MigotoStudio/releases/latest) 按需选择任意一种发行版（Windows 10 1809+ / Windows 11 x64）：
 
 | 发行版本 | 文件名 | 运行库要求 | 适用人群 |
 | :--- | :--- | :--- | :--- |
@@ -48,6 +48,8 @@
 ---
 
 ## 🚀 快速上手
+
+升级已有部署时，请先退出游戏，更新 MigotoStudio 后选中游戏并点击「一键部署 / 更新」，让游戏目录中的面板同步更新。
 
 1. **拖入游戏目录**：把游戏根目录（或主程序 `.exe`）拖进 MigotoStudio，顶部状态条会立即显示引擎、架构、图形 API 与推荐后端。
 2. **一键部署**：点击右下角 **「一键部署 / 更新」**，自动下载缓存核心组件并配置无绿字模式。

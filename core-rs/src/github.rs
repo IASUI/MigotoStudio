@@ -163,7 +163,8 @@ pub fn download_to_cache(
 
 /// Compare SemVer strings such as `1.0.0-beta.1` < `1.0.0` < `1.0.1`.
 pub fn is_version_newer(latest: &str, current: &str) -> bool {
-    let parse = |s: &str| -> ((u32, u32, u32), bool, u32) {
+    let parse = |s: &str| {
+        let s = s.split('+').next().unwrap_or(s);
         let clean = s.trim().trim_start_matches('v').trim_start_matches('V');
         let (core, pre) = match clean.split_once('-') {
             Some((c, p)) => (c, Some(p)),
@@ -175,12 +176,17 @@ pub fn is_version_newer(latest: &str, current: &str) -> bool {
             nums.next().unwrap_or(0),
             nums.next().unwrap_or(0),
         );
-        let is_stable = pre.is_none();
-        let pre_num = pre
-            .and_then(|p| p.rsplit('.').next())
-            .and_then(|x| x.parse::<u32>().ok())
-            .unwrap_or(0);
-        (triple, is_stable, pre_num)
+        let label = pre.unwrap_or("").to_ascii_lowercase();
+        let kind = label.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches('.');
+        let seq = label[kind.len()..].trim_start_matches('.').parse::<u32>().unwrap_or(0);
+        let stage = match kind {
+            "" if pre.is_none() => 4,
+            "rc" => 3,
+            "beta" => 2,
+            "alpha" => 1,
+            _ => 0,
+        };
+        (triple, stage, seq)
     };
     parse(latest) > parse(current)
 }
@@ -367,6 +373,10 @@ mod tests {
 
     #[test]
     fn test_semver_comparison() {
+        assert!(is_version_newer("v1.0.0-beta.10", "1.0.0-beta.9"));
+        assert!(is_version_newer("v1.0.0-beta11", "1.0.0-beta.10+build.27"));
+        assert!(!is_version_newer("v1.0.0-beta.10", "1.0.0-beta10"));
+        assert!(is_version_newer("v1.0.0-rc.1", "1.0.0-beta.11"));
         assert!(is_version_newer("v1.0.0", "1.0.0-beta.1"));
         assert!(is_version_newer("v1.0.0-beta.2", "1.0.0-beta.1"));
         assert!(is_version_newer("v1.1.0", "1.0.9"));

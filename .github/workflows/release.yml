@@ -48,7 +48,7 @@ jobs:
       - name: Build Rust Core & Launcher
         run: cargo build --workspace --release
 
-      - name: Build C++ DX11 Frosted-Glass Overlay (x64 & x86)
+      - name: Build C++ DX11/DX12 Overlay (x64 & x86)
         shell: pwsh
         run: |
           cmake -S overlay-cpp -B overlay-cpp/build-x64 -A x64
@@ -130,6 +130,26 @@ jobs:
           }
           $lines | Out-File -FilePath "dist/SHA256SUMS.txt" -Encoding ascii
 
+      - name: Verify Windows icons in release packages
+        shell: pwsh
+        run: |
+          Add-Type -Namespace Release -Name Icons -MemberDefinition @'
+          [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+          public static extern uint ExtractIconEx(string file, int index, IntPtr large, IntPtr small, uint count);
+          '@
+          function Assert-Icon([string]$path) {
+            $file = (Get-Item -LiteralPath $path -ErrorAction Stop).FullName
+            $groups = [Release.Icons]::ExtractIconEx($file, -1, [IntPtr]::Zero, [IntPtr]::Zero, 0)
+            if ($groups -eq 0 -or $groups -eq [uint32]::MaxValue) { throw "Missing icon in $file" }
+            Write-Host "$path has $groups icon group(s)"
+          }
+          foreach ($dir in @("dist/portable", "dist/standalone")) {
+            Assert-Icon "$dir/MigotoStudio.exe"
+            Assert-Icon "$dir/app/MigotoStudio.App.exe"
+            Assert-Icon "$dir/app/Assets/MigotoStudio.ico"
+          }
+          Assert-Icon "dist/MigotoStudio-Setup-win-x64.exe"
+
       - name: Attest Build Provenance
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/attest-build-provenance@v2
@@ -149,16 +169,17 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $isPre = "${{ steps.ver.outputs.prerelease }}" -eq "true"
           $preBanner = if ($isPre) {
-            "> [!WARNING]`n> **预发布测试版 / Pre-release Beta**：本版本用于抢鲜体验与问题反馈，正式版发布后将自动清理。 / This is a pre-release build for early testing and will be automatically superseded by the stable release.`n`n"
+            "> [!WARNING]`n> **预发布测试版 / Pre-release Beta**：本版本用于抢鲜体验与问题反馈。 / This is a pre-release build for early testing.`n`n"
           } else { "" }
           $notes = @"
           ## MigotoStudio $tag
 
-          $preBanner### 中文更新说明
-          - **智能双引擎自动适配**：自动解析 PE 架构与图形接口，虚幻引擎自动穿透定位 ``Binaries\Win64\*-Win64-Shipping.exe``；DX11 自动配置 **3Dmigoto + 毛玻璃面板**，UE5 / DX12 / Vulkan 自动配置 **ReShade Full Add-on + ShaderToggler**。
-          - **游戏内半透明毛玻璃控制台（零原版绿字）**：实时高斯模糊毛玻璃侧栏，按 ``Insert`` 呼出，支持 PS/VS/IB 排查、一键永久隐藏并保存、Mods 开关、立体 3D 调节，**下次进游戏自动载入**。
-          - **独立配置/缓存目录与无损迁移**：标准版默认走 ``%APPDATA%`` / ``%LOCALAPPDATA%``，绿色版自带 ``.portable`` 标记；设置页支持分别更改并无损迁移「配置目录」与「缓存目录」，免重启生效。
-          - **严格隔离的 Stable / Beta 更新通道**：正式版与测试版更新通道完全独立检查，互不串台，且自更新后自动同步系统「已安装的应用」版本号。
+          ${preBanner}### 中文更新说明
+          - **原生 DX12 面板** 改进多条命令列表下的绘制统计，修复部分游戏排查计数持续显示 0/0 的问题。
+          - **游戏库** 识别已部署的原生 DX12 组件，刷新旧记录时重新检查部署状态。
+          - **切换后端** 保留配置并保护第三方 DLL。修正测试版与正式版的版本排序，增加启动器和安装包的图标检查。
+
+          **升级提示** 退出游戏，更新 MigotoStudio，在游戏库选中原有游戏，点「一键部署 / 更新」后重新启动游戏。这样游戏目录里的面板也会更新。
 
           #### 发行包说明
           - ``MigotoStudio-Setup-win-x64.exe``：标准安装版（推荐，缺失运行库自动按需补装、卸载可选彻底清理）
@@ -169,10 +190,11 @@ jobs:
           ---
 
           ### English Release Notes
-          - **Smart Dual-Backend Auto-Detection**: Parses PE architecture (x64/x86) and graphics APIs (DX11/DX12/Vulkan), automatically locating Unreal Engine ``Binaries\Win64\*-Win64-Shipping.exe``. Deploys **3Dmigoto + Frosted-Glass Overlay** for DX11 and **ReShade Full Add-on + ShaderToggler** for UE5/DX12/Vulkan.
-          - **Frosted-Glass In-Game Console (Zero Green Debug Text)**: Press ``Insert`` to toggle the right-docked real-time Gaussian-blur Acrylic sidebar for PS/VS/IB shader hunting, one-click permanent hide & save, Mods toggling, and stereo 3D adjustments—auto-loaded silently on next launch.
-          - **Independent Config & Cache Directories with Non-Destructive Migration**: Standard installs use ``%APPDATA%`` / ``%LOCALAPPDATA%`` while Portable/Standalone ZIPs ship with ``.portable``; both Config and Cache directories can be independently customized and migrated without restarting.
-          - **Strictly Separated Stable / Beta Update Channels**: Stable and Beta channels are strictly isolated with rate-limit-free fallbacks, and self-updates automatically sync the Windows Installed Apps version.
+          - Fixed persistent 0/0 counters in some DX12 games using multiple command lists.
+          - The library recognizes native DX12 installations and rechecks existing records.
+          - Switching backends preserves settings and protects third-party DLLs. This release also fixes version ordering and verifies Windows icons during packaging.
+
+          **Upgrading an existing game** Close the game, update MigotoStudio, select the game in the library and run Deploy / Update again before restarting it. This updates the overlay in the game directory.
 
           #### Downloads
           - ``MigotoStudio-Setup-win-x64.exe`` — Standard Windows installer (recommended, auto-installs missing runtimes, optional full cleanup on uninstall)
@@ -193,14 +215,4 @@ jobs:
           if ($isPre) { $args += "--prerelease" }
 
           gh @args
-
-          # Auto-clean superseded beta prereleases on stable publish
-          if (-not $isPre) {
-            $base = "${{ steps.ver.outputs.base }}"
-            $rels = gh release list --json tagName,isPrerelease | ConvertFrom-Json
-            foreach ($r in $rels) {
-              if ($r.isPrerelease -and $r.tagName -like "v$base-*") {
-                gh release delete $r.tagName --yes --cleanup-tag
-              }
-            }
-          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

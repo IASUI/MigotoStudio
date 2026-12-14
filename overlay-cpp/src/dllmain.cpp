@@ -5,6 +5,7 @@
 #include <wrl/client.h>
 #include <string>
 #include <mutex>
+#include <array>
 
 #include <MinHook.h>
 #include <imgui.h>
@@ -17,6 +18,7 @@
 #include "glass_blur.h"
 #include "dx12_backend.h"
 #include "overlay_ui.h"
+#include "diag.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -90,11 +92,6 @@ static PFN_CreateGraphicsPSO g_origCreateGraphicsPSO = nullptr;
 static PFN_CreatePipelineStateStream g_origCreatePipelineStateStream = nullptr;
 static PFN_CreateCommandList g_origCreateCommandList = nullptr;
 static PFN_CreateCommandList1 g_origCreateCommandList1 = nullptr;
-static PFN_Dx12Reset g_origDx12Reset = nullptr;
-static PFN_Dx12DrawInstanced g_origDx12DrawInstanced = nullptr;
-static PFN_Dx12DrawIndexedInstanced g_origDx12DrawIndexedInstanced = nullptr;
-static PFN_Dx12SetPSO g_origDx12SetPSO = nullptr;
-static PFN_Dx12IASetIB g_origDx12IASetIB = nullptr;
 
 static std::mutex g_hookMutex;
 static bool g_mhInited = false;
@@ -102,7 +99,6 @@ static bool g_deviceHooked = false;
 static bool g_ctxHooked = false;
 static bool g_dx12CreateHooked = false;
 static bool g_dx12DeviceHooked = false;
-static bool g_dx12CmdListHooked = false;
 static bool g_factoryHooked = false;
 static bool g_swapChainHooked = false;
 static bool g_storeInited = false;
@@ -144,6 +140,7 @@ static void EnsureStoreLoaded() {
     g_storeInited = true;
     auto dir = GetSelfDir();
     if (!dir.empty()) {
+        DiagInit(dir);
         g_store.InitFromModuleDir(dir);
         g_tracker.SyncSavedRules(g_store.profile);
     }
@@ -275,52 +272,111 @@ static void HookDeviceAndContext(ID3D11Device* dev, ID3D11DeviceContext* ctx) {
 }
 
 // ==================== Native DX12 PSO & CommandList Hooks ====================
-static HRESULT STDMETHODCALLTYPE HookedDx12Reset(
-    ID3D12GraphicsCommandList* cmdList, ID3D12CommandAllocator* alloc, ID3D12PipelineState* initState) {
-    if (!g_inOverlayRender) {
-        g_tracker.OnDx12CommandListReset(cmdList);
-        if (initState) g_tracker.OnDx12SetPipelineState(cmdList, initState);
+// A game can submit command lists from different implementations in one frame.
+// Track each unique method address, not the first command list or its vtable address.
+static thread_local bool inCommand = false;
+struct CommandScope {
+    bool nested = inCommand || g_inOverlayRender;
+    bool previous = inCommand;
+    CommandScope() { inCommand = true; }
+    ~CommandScope() { inCommand = previous; }
+};
+
+template<int Slot> struct Commands {
+    inline static PFN_Dx12Reset reset = nullptr;
+    inline static PFN_Dx12SetPSO set = nullptr;
+    inline static PFN_Dx12IASetIB bind = nullptr;
+    inline static PFN_Dx12DrawInstanced draw = nullptr;
+    inline static PFN_Dx12DrawIndexedInstanced indexed = nullptr;
+
+    static HRESULT STDMETHODCALLTYPE Reset(ID3D12GraphicsCommandList* c, ID3D12CommandAllocator* a, ID3D12PipelineState* state) {
+        CommandScope scope;
+        HRESULT hr = reset(c, a, state);
+        if (!scope.nested && SUCCEEDED(hr)) {
+            g_tracker.OnDx12CommandListReset(c);
+            if (state) g_tracker.OnDx12SetPipelineState(c, state);
+        }
+        return hr;
     }
-    return g_origDx12Reset(cmdList, alloc, initState);
+    static void STDMETHODCALLTYPE Set(ID3D12GraphicsCommandList* c, ID3D12PipelineState* state) {
+        CommandScope scope;
+        if (!scope.nested) g_tracker.OnDx12SetPipelineState(c, state);
+        set(c, state);
+    }
+    static void STDMETHODCALLTYPE Bind(ID3D12GraphicsCommandList* c, const D3D12_INDEX_BUFFER_VIEW* view) {
+        CommandScope scope;
+        if (!scope.nested) g_tracker.OnDx12IASetIndexBuffer(c, view);
+        bind(c, view);
+    }
+    static void STDMETHODCALLTYPE Draw(ID3D12GraphicsCommandList* c, UINT n, UINT k, UINT start, UINT first) {
+        CommandScope scope;
+        if (!scope.nested && g_tracker.ShouldSkipDx12Draw(c)) return;
+        draw(c, n, k, start, first);
+    }
+    static void STDMETHODCALLTYPE Indexed(ID3D12GraphicsCommandList* c, UINT n, UINT k, UINT start, INT base, UINT first) {
+        CommandScope scope;
+        if (!scope.nested && g_tracker.ShouldSkipDx12Draw(c)) return;
+        indexed(c, n, k, start, base, first);
+    }
+};
+
+static std::unordered_set<void*> commandTargets;
+template<class T> static bool RegisterMethod(void* address, T replacement, T& original) {
+    if (commandTargets.count(address)) return true;
+    if (original) return false;
+    auto result = MH_CreateHook(address, reinterpret_cast<void*>(replacement), reinterpret_cast<void**>(&original));
+    if (result == MH_OK && MH_QueueEnableHook(address) == MH_OK) {
+        commandTargets.insert(address);
+        return true;
+    }
+    Diag("Command method unavailable (%d)", int(result));
+    return false;
 }
 
-static void STDMETHODCALLTYPE HookedDx12SetPSO(ID3D12GraphicsCommandList* cmdList, ID3D12PipelineState* pso) {
-    if (!g_inOverlayRender) g_tracker.OnDx12SetPipelineState(cmdList, pso);
-    g_origDx12SetPSO(cmdList, pso);
-}
-
-static void STDMETHODCALLTYPE HookedDx12IASetIB(ID3D12GraphicsCommandList* cmdList, const D3D12_INDEX_BUFFER_VIEW* view) {
-    if (!g_inOverlayRender) g_tracker.OnDx12IASetIndexBuffer(cmdList, view);
-    g_origDx12IASetIB(cmdList, view);
-}
-
-static void STDMETHODCALLTYPE HookedDx12DrawIndexedInstanced(
-    ID3D12GraphicsCommandList* cmdList, UINT idxPerInst, UINT instCount, UINT startIdx, INT baseVtx, UINT startInst) {
-    if (!g_inOverlayRender && g_tracker.ShouldSkipDx12Draw(cmdList)) return;
-    g_origDx12DrawIndexedInstanced(cmdList, idxPerInst, instCount, startIdx, baseVtx, startInst);
-}
-
-static void STDMETHODCALLTYPE HookedDx12DrawInstanced(
-    ID3D12GraphicsCommandList* cmdList, UINT vtxPerInst, UINT instCount, UINT startVtx, UINT startInst) {
-    if (!g_inOverlayRender && g_tracker.ShouldSkipDx12Draw(cmdList)) return;
-    g_origDx12DrawInstanced(cmdList, vtxPerInst, instCount, startVtx, startInst);
+template<int Slot> static void RegisterCommands(void** v) {
+    using C = Commands<Slot>;
+    bool ok = RegisterMethod(v[10], &C::Reset, C::reset);
+    ok &= RegisterMethod(v[12], &C::Draw, C::draw);
+    ok &= RegisterMethod(v[13], &C::Indexed, C::indexed);
+    ok &= RegisterMethod(v[25], &C::Set, C::set);
+    ok &= RegisterMethod(v[43], &C::Bind, C::bind);
+    if constexpr (Slot < 3) {
+        if (!ok) RegisterCommands<Slot + 1>(v);
+    }
 }
 
 static void HookDx12CommandListVtable(ID3D12GraphicsCommandList* cmdList) {
     if (!cmdList) return;
-    std::lock_guard<std::mutex> lk(g_hookMutex);
-    if (g_dx12CmdListHooked) return;
-    EnsureMinHook();
-    if (!g_mhInited) return;
-
     void** v = *reinterpret_cast<void***>(cmdList);
     if (!v) return;
-    if (MH_CreateHook(v[10], reinterpret_cast<void*>(&HookedDx12Reset), reinterpret_cast<void**>(&g_origDx12Reset)) == MH_OK) MH_EnableHook(v[10]);
-    if (MH_CreateHook(v[12], reinterpret_cast<void*>(&HookedDx12DrawInstanced), reinterpret_cast<void**>(&g_origDx12DrawInstanced)) == MH_OK) MH_EnableHook(v[12]);
-    if (MH_CreateHook(v[13], reinterpret_cast<void*>(&HookedDx12DrawIndexedInstanced), reinterpret_cast<void**>(&g_origDx12DrawIndexedInstanced)) == MH_OK) MH_EnableHook(v[13]);
-    if (MH_CreateHook(v[25], reinterpret_cast<void*>(&HookedDx12SetPSO), reinterpret_cast<void**>(&g_origDx12SetPSO)) == MH_OK) MH_EnableHook(v[25]);
-    if (MH_CreateHook(v[43], reinterpret_cast<void*>(&HookedDx12IASetIB), reinterpret_cast<void**>(&g_origDx12IASetIB)) == MH_OK) MH_EnableHook(v[43]);
-    g_dx12CmdListHooked = true;
+    // Driver fast paths can switch the method table after Reset. The tables may
+    // be per-object, but the actual entry points are shared between instances.
+    static thread_local std::array<std::array<void*,5>,4> seen{};
+    static thread_local size_t cursor = 0;
+    std::array<void*,5> key{v[10], v[12], v[13], v[25], v[43]};
+    for (const auto& entry : seen) if (entry == key) return;
+    std::lock_guard<std::mutex> lk(g_hookMutex);
+    EnsureMinHook();
+    if (!g_mhInited) return;
+    auto before = commandTargets.size();
+    RegisterCommands<0>(v);
+    if (commandTargets.size() != before) {
+        auto status = MH_ApplyQueued();
+        Diag("DX12 command targets=%zu status=%d", commandTargets.size(), int(status));
+    }
+    seen[cursor++ % seen.size()] = key;
+}
+
+using ExecuteFn = void(STDMETHODCALLTYPE*)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
+static ExecuteFn executeOriginal = nullptr;
+static void STDMETHODCALLTYPE OnSubmit(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* lists) {
+    if (!g_inOverlayRender && lists) {
+        for (UINT i = 0; i < count; ++i) {
+            if (lists[i] && lists[i]->GetType() == D3D12_COMMAND_LIST_TYPE_DIRECT)
+                HookDx12CommandListVtable(static_cast<ID3D12GraphicsCommandList*>(lists[i]));
+        }
+    }
+    executeOriginal(queue, count, lists);
 }
 
 static HRESULT STDMETHODCALLTYPE HookedCreateGraphicsPSO(
@@ -474,6 +530,8 @@ static void HookDx12Device(ID3D12Device* dev) {
         }
     }
 
+    Diag("device graphics=%d stream=%d list=%d list1=%d", !!g_origCreateGraphicsPSO, !!g_origCreatePipelineStateStream,
+        !!g_origCreateCommandList, !!g_origCreateCommandList1);
     g_dx12DeviceHooked = true;
 }
 
@@ -547,6 +605,15 @@ static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT SyncInte
     float dt = (g_lastFrameTick > 0 && now > g_lastFrameTick) ? ((now - g_lastFrameTick) / 1000.0f) : 0.016f;
     g_lastFrameTick = now;
     g_tracker.OnEndFrame(dt);
+    static ULONGLONG sampleTick = 0;
+    if (now - sampleTick > 1500) {
+        sampleTick = now;
+        auto stats = g_tracker.GetStats();
+        Diag("api=%s registered=%u set=%u draws=%u frame=%u skipped=%u PS=%zu VS=%zu IB=%zu hunt=%s saved=%zu panel=%d",
+            g_isDx12 ? "DX12" : "DX11", g_tracker.dx12PsoRegistered.load(), g_tracker.dx12SetPsoCalls.load(),
+            g_tracker.dx12DrawCalls.load(), stats.drawCalls, stats.skippedDraws, stats.psCount, stats.vsCount, stats.ibCount,
+            g_tracker.GetCurrentHash().c_str(), g_store.profile.hidden_rules.size(), int(g_panelOpen));
+    }
 
     if (g_isDx12) {
         if (!g_imguiInited && sc && g_dx12Queue) {
@@ -557,7 +624,6 @@ static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT SyncInte
                 bool ok = g_dx12Backend.Init(sc, g_dx12Queue.Get(), g_gameHwnd);
                 g_inOverlayRender = false;
                 if (ok) {
-                    // GUARANTEE 100% CommandList vtable capture even for UE4/UE5 command lists created before Present!
                     HookDx12CommandListVtable(g_dx12Backend.GetCommandList());
                     g_origWndProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(g_gameHwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(HookedWndProc)));
                     g_imguiInited = true;
@@ -666,6 +732,10 @@ static void HookSwapChainInstance(IDXGISwapChain* sc, IUnknown* pDevice) {
     if (pDevice) {
         Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue;
         if (SUCCEEDED(pDevice->QueryInterface(IID_PPV_ARGS(&queue))) && queue) {
+            if (!executeOriginal) {
+                void* fn = (*reinterpret_cast<void***>(queue.Get()))[10];
+                if (MH_CreateHook(fn, reinterpret_cast<void*>(&OnSubmit), reinterpret_cast<void**>(&executeOriginal)) == MH_OK) MH_EnableHook(fn);
+            }
             g_dx12Queue = queue;
             g_isDx12 = true;
             g_tracker.isDx12Backend = true;
@@ -723,6 +793,7 @@ static HRESULT STDMETHODCALLTYPE HookedCreateSwapChainForHwnd(
 
 static void HookFactoryInstance(IUnknown* factoryUnk) {
     if (!factoryUnk) return;
+    DiagInit(GetSelfDir());
     TryHookD3D12CreateDevice();
 
     std::lock_guard<std::mutex> lk(g_hookMutex);

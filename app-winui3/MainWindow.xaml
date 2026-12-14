@@ -24,7 +24,7 @@
                 <TextBlock Text="MigotoStudio" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
                 <TextBlock Text="3Dmigoto 视觉工坊" FontSize="12" Opacity="0.62" VerticalAlignment="Center" />
                 <Border Background="#243B82F6" CornerRadius="10" Padding="8,1" VerticalAlignment="Center">
-                    <TextBlock x:Name="VersionBadge" Text="v1.0.0-beta.1" FontSize="11" FontWeight="SemiBold" Foreground="#60A5FA" />
+                    <TextBlock x:Name="VersionBadge" Text="v1.0.0" FontSize="11" FontWeight="SemiBold" Foreground="#60A5FA" />
                 </Border>
             </StackPanel>
         </Grid>
@@ -741,7 +741,7 @@
                                         <Image x:Name="AboutIcon" Width="50" Height="50" />
                                         <StackPanel Spacing="4" VerticalAlignment="Center">
                                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                                <TextBlock x:Name="AboutTitleText" Text="MigotoStudio v1.0.0-beta.1" Style="{ThemeResource SubtitleTextBlockStyle}" FontSize="18" />
+                                                <TextBlock x:Name="AboutTitleText" Text="MigotoStudio v1.0.0" Style="{ThemeResource SubtitleTextBlockStyle}" FontSize="18" />
                                                 <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="8,1" VerticalAlignment="Center">
                                                     <TextBlock Text="MIT License" FontSize="11" Opacity="0.78" />
                                                 </Border>
