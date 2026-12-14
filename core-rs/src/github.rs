@@ -185,7 +185,29 @@ pub fn is_version_newer(latest: &str, current: &str) -> bool {
     parse(latest) > parse(current)
 }
 
-/// Check latest GitHub release without hitting GitHub REST API rate limits (via HTML/redirect + API fallback).
+/// Scrape `/releases` HTML for `/releases/tag/v...` links when GitHub REST API is rate-limited.
+fn scrape_latest_beta_tag_from_html(client: &Client, owner: &str, repo: &str) -> Option<String> {
+    let url = format!("https://github.com/{}/{}/releases", owner, repo);
+    let html = client.get(&url).send().ok()?.text().ok()?;
+    let needle = format!("/{}/{}/releases/tag/", owner, repo);
+    let mut best: Option<String> = None;
+    let mut rest = html.as_str();
+    while let Some(pos) = rest.find(&needle) {
+        rest = &rest[pos + needle.len()..];
+        let end = rest
+            .find(|c: char| c == '"' || c == '\'' || c == '?' || c == '#' || c == '<' || c.is_whitespace())
+            .unwrap_or(rest.len());
+        let tag = rest[..end].trim();
+        if tag.starts_with('v') || tag.starts_with('V') {
+            if best.as_ref().map(|b| is_version_newer(tag, b)).unwrap_or(true) {
+                best = Some(tag.to_string());
+            }
+        }
+    }
+    best
+}
+
+/// Strictly separated Stable vs Beta update channel check with rate-limit-free HTML fallbacks.
 pub fn check_app_update(
     owner: &str,
     repo: &str,
@@ -197,18 +219,35 @@ pub fn check_app_update(
     let include_beta = channel.eq_ignore_ascii_case("beta");
     let preferred_kw = if is_standalone { "Standalone" } else { "Portable" };
 
-    // Try GitHub Releases API first (rich release notes + prerelease flag)
-    let api_url = format!("https://api.github.com/repos/{}/{}/releases?per_page=10", owner, repo);
+    // 1. Try GitHub Releases API first (rich release notes + exact prerelease flag)
+    let api_url = format!("https://api.github.com/repos/{}/{}/releases?per_page=15", owner, repo);
     if let Ok(resp) = client.get(&api_url).send() {
         if resp.status().is_success() {
             if let Ok(list) = resp.json::<Vec<serde_json::Value>>() {
-                let picked = list.into_iter().find(|r| {
-                    let draft = r["draft"].as_bool().unwrap_or(false);
-                    let pre = r["prerelease"].as_bool().unwrap_or(false);
-                    !draft && (include_beta || !pre)
-                });
-                if let Some(rel) = picked {
-                    let tag = rel["tag_name"].as_str().unwrap_or(current_version).to_string();
+                let mut best_rel: Option<serde_json::Value> = None;
+                let mut best_tag = String::new();
+
+                for rel in list {
+                    let draft = rel["draft"].as_bool().unwrap_or(false);
+                    let pre = rel["prerelease"].as_bool().unwrap_or(false);
+                    if draft {
+                        continue;
+                    }
+                    // Strict channel filter: Stable channel NEVER considers prereleases
+                    if !include_beta && pre {
+                        continue;
+                    }
+                    let tag = rel["tag_name"].as_str().unwrap_or("").trim();
+                    if tag.is_empty() {
+                        continue;
+                    }
+                    if best_rel.is_none() || is_version_newer(tag, &best_tag) {
+                        best_tag = tag.to_string();
+                        best_rel = Some(rel);
+                    }
+                }
+
+                if let Some(rel) = best_rel {
                     let html_url = rel["html_url"].as_str().unwrap_or("").to_string();
                     let body = rel["body"].as_str().unwrap_or("").to_string();
                     let is_pre = rel["prerelease"].as_bool().unwrap_or(false);
@@ -226,8 +265,8 @@ pub fn check_app_update(
                     }
                     return Ok(AppUpdateInfo {
                         current_version: current_version.to_string(),
-                        latest_version: tag.clone(),
-                        has_update: is_version_newer(&tag, current_version),
+                        latest_version: best_tag.clone(),
+                        has_update: is_version_newer(&best_tag, current_version),
                         release_url: html_url,
                         download_url: dl_url,
                         asset_name,
@@ -235,34 +274,90 @@ pub fn check_app_update(
                         is_prerelease: is_pre,
                     });
                 }
+
+                // API succeeded, but no matching release exists in this channel (e.g. Stable channel while only Beta exists)
+                return Ok(AppUpdateInfo {
+                    current_version: current_version.to_string(),
+                    latest_version: current_version.to_string(),
+                    has_update: false,
+                    release_url: format!("https://github.com/{}/{}/releases", owner, repo),
+                    download_url: None,
+                    asset_name: None,
+                    release_notes: if include_beta {
+                        "当前测试版通道暂无可用版本。".into()
+                    } else {
+                        "当前正式版 (Stable) 通道暂无正式版发布；如需体验最新测试版，请切换至测试版 (Beta) 通道。".into()
+                    },
+                    is_prerelease: false,
+                });
             }
         }
     }
 
-    // Fallback: rate-limit-free redirect on /releases/latest
+    // 2. Rate-limit-free fallback strictly honoring the selected channel
+    let zip_name = format!("{}-{}-win-x64.zip", repo, preferred_kw);
+    if include_beta {
+        if let Some(tag) = scrape_latest_beta_tag_from_html(&client, owner, repo) {
+            let dl_url = format!(
+                "https://github.com/{}/{}/releases/download/{}/{}",
+                owner, repo, tag, zip_name
+            );
+            return Ok(AppUpdateInfo {
+                current_version: current_version.to_string(),
+                latest_version: tag.clone(),
+                has_update: is_version_newer(&tag, current_version),
+                release_url: format!("https://github.com/{}/{}/releases/tag/{}", owner, repo, tag),
+                download_url: Some(dl_url),
+                asset_name: Some(zip_name),
+                release_notes: String::new(),
+                is_prerelease: tag.contains("-beta") || tag.contains("-rc"),
+            });
+        }
+        return Ok(AppUpdateInfo {
+            current_version: current_version.to_string(),
+            latest_version: current_version.to_string(),
+            has_update: false,
+            release_url: format!("https://github.com/{}/{}/releases", owner, repo),
+            download_url: None,
+            asset_name: None,
+            release_notes: "当前测试版通道暂无可用更新。".into(),
+            is_prerelease: true,
+        });
+    }
+
+    // Stable fallback: /releases/latest ONLY valid when redirected to /releases/tag/<tag>
     let latest_url = format!("https://github.com/{}/{}/releases/latest", owner, repo);
     let resp = client.get(&latest_url).send().context("无法连接 GitHub 检查更新")?;
     let final_url = resp.url().to_string();
-    let tag = final_url
-        .rsplit('/')
-        .next()
-        .unwrap_or(current_version)
-        .to_string();
-    let zip_name = format!("{}-{}-win-x64.zip", repo, preferred_kw);
-    let dl_url = format!(
-        "https://github.com/{}/{}/releases/download/{}/{}",
-        owner, repo, tag, zip_name
-    );
+    if let Some((_, tag_part)) = final_url.split_once("/releases/tag/") {
+        let tag = tag_part.split(['?', '#']).next().unwrap_or("").trim().to_string();
+        if !tag.is_empty() {
+            let dl_url = format!(
+                "https://github.com/{}/{}/releases/download/{}/{}",
+                owner, repo, tag, zip_name
+            );
+            return Ok(AppUpdateInfo {
+                current_version: current_version.to_string(),
+                latest_version: tag.clone(),
+                has_update: is_version_newer(&tag, current_version),
+                release_url: final_url,
+                download_url: Some(dl_url),
+                asset_name: Some(zip_name),
+                release_notes: String::new(),
+                is_prerelease: false,
+            });
+        }
+    }
 
     Ok(AppUpdateInfo {
         current_version: current_version.to_string(),
-        latest_version: tag.clone(),
-        has_update: is_version_newer(&tag, current_version),
-        release_url: final_url,
-        download_url: Some(dl_url),
-        asset_name: Some(zip_name),
-        release_notes: String::new(),
-        is_prerelease: tag.contains("-beta"),
+        latest_version: current_version.to_string(),
+        has_update: false,
+        release_url: format!("https://github.com/{}/{}/releases", owner, repo),
+        download_url: None,
+        asset_name: None,
+        release_notes: "当前正式版 (Stable) 通道暂无正式版发布；如需体验测试版，请切换至测试版 (Beta) 通道。".into(),
+        is_prerelease: false,
     })
 }
 

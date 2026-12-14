@@ -790,12 +790,16 @@ public sealed partial class MainWindow : Window
         SyncTitleBarColors();
     }
 
-    private void UpdateChannelBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async void UpdateChannelBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_isInitializing) return;
         _settings.UpdateChannel = UpdateChannelBox.SelectedIndex == 1 ? "Beta" : "Stable";
         _store.SaveSettings(_settings);
-        AppUpdateStatusText.Text = $"已切换至「{_settings.UpdateChannel}」更新通道。";
+        _pendingAppUpdate = null;
+        AppUpdateBar.IsOpen = false;
+        var label = _settings.UpdateChannel == "Beta" ? "测试版 (Beta)" : "正式版 (Stable)";
+        AppUpdateStatusText.Text = $"已切换至「{label}」通道，正在按该通道重新检查更新...";
+        await CheckAppUpdateAsync(silentIfLatest: false);
     }
 
     private void MirrorBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -959,24 +963,34 @@ public sealed partial class MainWindow : Window
     private async Task CheckAppUpdateAsync(bool silentIfLatest)
     {
         bool isStandalone = File.Exists(Path.Combine(AppContext.BaseDirectory, "coreclr.dll"));
-        var res = await Task.Run(() => NativeCore.CheckAppUpdate(RepoOwner, RepoName, CurrentVersion, _settings.UpdateChannel, isStandalone));
+        var channel = _settings.UpdateChannel;
+        var res = await Task.Run(() => NativeCore.CheckAppUpdate(RepoOwner, RepoName, CurrentVersion, channel, isStandalone));
         if (!res.Ok || res.Data is null)
         {
             if (!silentIfLatest) AppUpdateStatusText.Text = $"检查更新失败：{res.Error}";
             return;
         }
         var d = res.Data;
+        var chLabel = channel.Equals("Beta", StringComparison.OrdinalIgnoreCase) ? "测试版 (Beta)" : "正式版 (Stable)";
         if (d.HasUpdate)
         {
             _pendingAppUpdate = d;
-            AppUpdateBar.Title = $"发现 MigotoStudio 新版本 {d.LatestVersion}";
-            AppUpdateBar.Message = $"当前 v{CurrentVersion} → 最新 {d.LatestVersion}";
+            var tagKind = d.IsPrerelease ? "测试版" : "正式版";
+            AppUpdateBar.Title = $"发现 MigotoStudio 新{tagKind} {d.LatestVersion}";
+            AppUpdateBar.Message = $"当前 v{CurrentVersion} → 最新 {d.LatestVersion}（{chLabel} 通道）";
             AppUpdateBar.IsOpen = true;
-            AppUpdateStatusText.Text = $"发现新版本 {d.LatestVersion}，可点击顶部横幅立即更新。";
+            AppUpdateStatusText.Text = $"[{chLabel}] 发现新版本 {d.LatestVersion}，可点击顶部横幅立即更新。";
         }
-        else if (!silentIfLatest)
+        else
         {
-            AppUpdateStatusText.Text = $"当前已是最新版本 v{CurrentVersion}（{_settings.UpdateChannel} 通道）。";
+            _pendingAppUpdate = null;
+            AppUpdateBar.IsOpen = false;
+            if (!silentIfLatest)
+            {
+                AppUpdateStatusText.Text = !string.IsNullOrWhiteSpace(d.ReleaseNotes) && d.ReleaseNotes.Contains("暂无")
+                    ? d.ReleaseNotes
+                    : $"[{chLabel}] 当前已是最新版本 v{CurrentVersion}。";
+            }
         }
     }
 

@@ -151,15 +151,31 @@ jobs:
           $notes = @"
           ## MigotoStudio $tag
 
-          ### 核心特性
+          ### 中文更新说明
           - **智能双引擎自动适配**：自动解析 PE 架构与图形接口，虚幻引擎自动穿透定位 ``Binaries\Win64\*-Win64-Shipping.exe``；DX11 自动配置 **3Dmigoto + 毛玻璃面板**，UE5 / DX12 / Vulkan 自动配置 **ReShade Full Add-on + ShaderToggler**。
           - **游戏内半透明毛玻璃控制台（零原版绿字）**：实时高斯模糊毛玻璃侧栏，按 ``Insert`` 呼出，支持 PS/VS/IB 排查、一键永久隐藏并保存、Mods 开关、立体 3D 调节，**下次进游戏自动载入**。
-          - **双模式规范目录 + 可保留迁移**：标准安装版默认走 ``%APPDATA%`` / ``%LOCALAPPDATA%``，绿色版自带 ``.portable`` 标记自包含在程序目录；支持在设置页随时自定义存储目录并一键无损迁移。
+          - **独立配置/缓存目录与无损迁移**：标准版默认走 ``%APPDATA%`` / ``%LOCALAPPDATA%``，绿色版自带 ``.portable`` 标记；设置页支持分别更改并无损迁移「配置目录」与「缓存目录」，免重启生效。
+          - **严格隔离的 Stable / Beta 更新通道**：正式版与测试版更新通道完全独立检查，互不串台，且自更新后自动同步系统「已安装的应用」版本号。
 
-          ### 下载说明
+          #### 发行包说明
           - ``MigotoStudio-Setup-win-x64.exe``：标准安装版（推荐，缺失运行库自动按需补装、卸载可选彻底清理）
           - ``MigotoStudio-Standalone-win-x64.zip``：零依赖独立绿色版（含 ``.portable`` 标记，解压即用）
           - ``MigotoStudio-Portable-win-x64.zip``：精简绿色版（含 ``.portable`` 标记，复用系统运行库）
+          - ``SHA256SUMS.txt``：全部发行产物 SHA-256 校验和
+
+          ---
+
+          ### English Release Notes
+          - **Smart Dual-Backend Auto-Detection**: Parses PE architecture (x64/x86) and graphics APIs (DX11/DX12/Vulkan), automatically locating Unreal Engine ``Binaries\Win64\*-Win64-Shipping.exe``. Deploys **3Dmigoto + Frosted-Glass Overlay** for DX11 and **ReShade Full Add-on + ShaderToggler** for UE5/DX12/Vulkan.
+          - **Frosted-Glass In-Game Console (Zero Green Debug Text)**: Press ``Insert`` to toggle the right-docked real-time Gaussian-blur Acrylic sidebar for PS/VS/IB shader hunting, one-click permanent hide & save, Mods toggling, and stereo 3D adjustments—auto-loaded silently on next launch.
+          - **Independent Config & Cache Directories with Non-Destructive Migration**: Standard installs use ``%APPDATA%`` / ``%LOCALAPPDATA%`` while Portable/Standalone ZIPs ship with ``.portable``; both Config and Cache directories can be independently customized and migrated without restarting.
+          - **Strictly Separated Stable / Beta Update Channels**: Stable and Beta channels are strictly isolated with rate-limit-free fallbacks, and self-updates automatically sync the Windows Installed Apps version.
+
+          #### Downloads
+          - ``MigotoStudio-Setup-win-x64.exe`` — Standard Windows installer (recommended, auto-installs missing runtimes, optional full cleanup on uninstall)
+          - ``MigotoStudio-Standalone-win-x64.zip`` — Self-contained portable ZIP (includes ``.portable``, zero runtime dependencies)
+          - ``MigotoStudio-Portable-win-x64.zip`` — Slim portable ZIP (includes ``.portable``, uses system runtimes)
+          - ``SHA256SUMS.txt`` — SHA-256 checksums for all release artifacts
           "@
           $notesFile = "dist/release_notes.md"
           $notes | Set-Content -Encoding UTF8 $notesFile
