@@ -100,7 +100,7 @@ pub struct OverlayProfile {
 
 fn default_true() -> bool { true }
 fn default_hotkey() -> String { "Insert".into() }
-fn default_opacity() -> f32 { 0.56 }
+fn default_opacity() -> f32 { 0.48 }
 fn default_blur() -> f32 { 26.0 }
 fn default_stereo_mode() -> String { "auto".into() }
 fn default_sep() -> f32 { 20.0 }

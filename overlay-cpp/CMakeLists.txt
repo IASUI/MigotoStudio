@@ -44,6 +44,7 @@ add_library(MigotoStudioOverlay SHARED
   src/profile_store.cpp
   src/shader_tracker.cpp
   src/glass_blur.cpp
+  src/dx12_blur.cpp
   src/dx12_backend.cpp
   src/overlay_ui.cpp
   ${PROXY_DEF_FILE}

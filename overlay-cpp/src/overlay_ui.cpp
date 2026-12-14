@@ -11,7 +11,7 @@ void OverlayUI::SetToast(const std::string& msg) {
 }
 
 void OverlayUI::DrawTextCrisp(ImDrawList* dl, ImVec2 pos, unsigned int col, const char* text, const char* textEnd) {
-    dl->AddText(ImVec2(pos.x, pos.y + 1.0f), IM_COL32(0, 0, 0, 175), text, textEnd);
+    dl->AddText(ImVec2(pos.x, pos.y + 1.0f), IM_COL32(0, 0, 0, 185), text, textEnd);
     dl->AddText(pos, col, text, textEnd);
 }
 
@@ -32,7 +32,6 @@ void OverlayUI::DrawVectorIcon(ImDrawList* dl, VecIcon icon, ImVec2 c, float r, 
         break;
     }
     case VecIcon::Compare: {
-        // Split contrast circle icon (half filled, half outline)
         dl->AddCircle(c, r * 0.85f, col, 20, 1.4f);
         dl->PathClear();
         dl->PathArcTo(c, r * 0.80f, 1.5708f, 4.7124f, 12);
@@ -40,11 +39,9 @@ void OverlayUI::DrawVectorIcon(ImDrawList* dl, VecIcon icon, ImVec2 c, float r, 
         break;
     }
     case VecIcon::Reset: {
-        // 260-degree circular arrow
         dl->PathClear();
         dl->PathArcTo(c, r * 0.78f, -1.2f, 3.65f, 16);
         dl->PathStroke(col, ImDrawFlags_None, 1.6f);
-        // Arrowhead near top-right
         ImVec2 tip(c.x + r * 0.30f, c.y - r * 0.75f);
         dl->AddTriangleFilled(
             ImVec2(tip.x + 2.8f, tip.y - 2.2f),
@@ -94,26 +91,25 @@ bool OverlayUI::GlassToggle(const char* id, const char* label, bool* v) {
     bool hovered = ImGui::IsItemHovered();
 
     if (hovered) {
-        dl->AddRectFilled(ImVec2(p.x - 4.0f, p.y), ImVec2(p.x + availW + 4.0f, p.y + rowH), IM_COL32(255, 255, 255, 14), 8.0f);
+        dl->AddRectFilled(ImVec2(p.x - 4.0f, p.y), ImVec2(p.x + availW + 4.0f, p.y + rowH), IM_COL32(255, 255, 255, 18), 8.0f);
     }
 
-    ImU32 txtCol = hovered ? IM_COL32(255, 255, 255, 255) : IM_COL32(236, 242, 250, 245);
+    ImU32 txtCol = hovered ? IM_COL32(255, 255, 255, 255) : IM_COL32(240, 246, 252, 248);
     DrawTextCrisp(dl, ImVec2(p.x + 2.0f, p.y + (rowH - ImGui::GetFontSize()) * 0.5f), txtCol, label);
 
     float swW = 40.0f, swH = 21.0f;
     ImVec2 swMin(p.x + availW - swW, p.y + (rowH - swH) * 0.5f);
     ImVec2 swMax(swMin.x + swW, swMin.y + swH);
     if (*v) {
-        // Subtle glow under active switch
-        dl->AddRectFilled(ImVec2(swMin.x - 2, swMin.y - 2), ImVec2(swMax.x + 2, swMax.y + 2), IM_COL32(56, 189, 248, 42), swH * 0.5f + 2);
+        dl->AddRectFilled(ImVec2(swMin.x - 2, swMin.y - 2), ImVec2(swMax.x + 2, swMax.y + 2), IM_COL32(56, 189, 248, 48), swH * 0.5f + 2);
     }
-    ImU32 trackCol = *v ? IM_COL32(38, 178, 242, 250) : IM_COL32(24, 34, 56, hovered ? 235 : 210);
+    ImU32 trackCol = *v ? IM_COL32(38, 178, 242, 250) : IM_COL32(18, 28, 48, hovered ? 225 : 195);
     dl->AddRectFilled(swMin, swMax, trackCol, swH * 0.5f);
-    dl->AddRect(swMin, swMax, *v ? IM_COL32(125, 211, 252, 160) : IM_COL32(255, 255, 255, 52), swH * 0.5f, 0, 1.0f);
+    dl->AddRect(swMin, swMax, *v ? IM_COL32(125, 211, 252, 175) : IM_COL32(255, 255, 255, 58), swH * 0.5f, 0, 1.0f);
 
     float knobR = 7.8f;
     float knobX = *v ? (swMax.x - swH * 0.5f) : (swMin.x + swH * 0.5f);
-    dl->AddCircleFilled(ImVec2(knobX, swMin.y + swH * 0.5f + 0.8f), knobR, IM_COL32(0, 0, 0, 90), 20);
+    dl->AddCircleFilled(ImVec2(knobX, swMin.y + swH * 0.5f + 0.8f), knobR, IM_COL32(0, 0, 0, 95), 20);
     dl->AddCircleFilled(ImVec2(knobX, swMin.y + swH * 0.5f), knobR, IM_COL32(255, 255, 255, 255), 20);
 
     ImGui::PopID();
@@ -129,7 +125,7 @@ bool OverlayUI::GlassSlider(const char* id, const char* label, float* v, float v
     char valBuf[32];
     std::snprintf(valBuf, sizeof(valBuf), fmt, *v);
     ImVec2 valSz = ImGui::CalcTextSize(valBuf);
-    DrawTextCrisp(dl, p, IM_COL32(232, 240, 248, 245), label);
+    DrawTextCrisp(dl, p, IM_COL32(236, 242, 250, 248), label);
     DrawTextCrisp(dl, ImVec2(p.x + availW - valSz.x, p.y), IM_COL32(103, 212, 255, 255), valBuf);
 
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + 20.0f));
@@ -149,13 +145,13 @@ bool OverlayUI::GlassSlider(const char* id, const char* label, float* v, float v
 
     float t = std::clamp((*v - vmin) / std::max(0.0001f, vmax - vmin), 0.0f, 1.0f);
     float cy = barPos.y + barH * 0.5f;
-    dl->AddRectFilled(ImVec2(barPos.x, cy - 3.0f), ImVec2(barPos.x + availW, cy + 3.0f), IM_COL32(15, 23, 42, 210), 3.0f);
-    dl->AddRect(ImVec2(barPos.x, cy - 3.0f), ImVec2(barPos.x + availW, cy + 3.0f), IM_COL32(255, 255, 255, 36), 3.0f, 0, 1.0f);
+    dl->AddRectFilled(ImVec2(barPos.x, cy - 3.0f), ImVec2(barPos.x + availW, cy + 3.0f), IM_COL32(10, 16, 30, 195), 3.0f);
+    dl->AddRect(ImVec2(barPos.x, cy - 3.0f), ImVec2(barPos.x + availW, cy + 3.0f), IM_COL32(255, 255, 255, 42), 3.0f, 0, 1.0f);
     if (t > 0.001f) {
-        dl->AddRectFilled(ImVec2(barPos.x, cy - 4.5f), ImVec2(barPos.x + availW * t, cy + 4.5f), IM_COL32(56, 189, 248, 45), 4.0f);
+        dl->AddRectFilled(ImVec2(barPos.x, cy - 4.5f), ImVec2(barPos.x + availW * t, cy + 4.5f), IM_COL32(56, 189, 248, 52), 4.0f);
         dl->AddRectFilled(ImVec2(barPos.x, cy - 3.0f), ImVec2(barPos.x + availW * t, cy + 3.0f), IM_COL32(56, 189, 248, 250), 3.0f);
     }
-    dl->AddCircleFilled(ImVec2(barPos.x + availW * t, cy), 9.5f, IM_COL32(56, 189, 248, 48), 20);
+    dl->AddCircleFilled(ImVec2(barPos.x + availW * t, cy), 9.5f, IM_COL32(56, 189, 248, 52), 20);
     dl->AddCircleFilled(ImVec2(barPos.x + availW * t, cy), 7.0f, IM_COL32(255, 255, 255, 255), 20);
     dl->AddCircle(ImVec2(barPos.x + availW * t, cy), 7.0f, IM_COL32(56, 189, 248, 220), 20, 1.6f);
 
@@ -169,9 +165,8 @@ bool OverlayUI::GlassSegmented(const char* id, const char* const* labels, int co
     ImVec2 p = ImGui::GetCursorScreenPos();
     float h = 34.0f;
 
-    // Deep elevated recessed track
-    dl->AddRectFilled(p, ImVec2(p.x + totalW, p.y + h), IM_COL32(9, 14, 26, 205), 11.0f);
-    dl->AddRect(p, ImVec2(p.x + totalW, p.y + h), IM_COL32(255, 255, 255, 34), 11.0f, 0, 1.0f);
+    dl->AddRectFilled(p, ImVec2(p.x + totalW, p.y + h), IM_COL32(8, 13, 25, 178), 11.0f);
+    dl->AddRect(p, ImVec2(p.x + totalW, p.y + h), IM_COL32(255, 255, 255, 42), 11.0f, 0, 1.0f);
 
     float pad = 3.0f;
     float itemW = (totalW - pad * 2.0f) / (float)count;
@@ -192,16 +187,15 @@ bool OverlayUI::GlassSegmented(const char* id, const char* const* labels, int co
         }
         bool active = (*current == i);
         if (active) {
-            // Subtle luminous cyan-tinted active pill with top specular line
-            dl->AddRectFilled(ImVec2(ip.x, ip.y + 1), ImVec2(ipMax.x, ipMax.y + 2), IM_COL32(56, 189, 248, 28), 9.0f);
-            dl->AddRectFilled(ip, ipMax, IM_COL32(34, 58, 92, 238), 8.5f);
-            dl->AddRect(ip, ipMax, IM_COL32(103, 212, 255, 150), 8.5f, 0, 1.1f);
-            dl->AddLine(ImVec2(ip.x + 8, ip.y + 1), ImVec2(ipMax.x - 8, ip.y + 1), IM_COL32(255, 255, 255, 72), 1.0f);
+            dl->AddRectFilled(ImVec2(ip.x, ip.y + 1), ImVec2(ipMax.x, ipMax.y + 2), IM_COL32(56, 189, 248, 34), 9.0f);
+            dl->AddRectFilled(ip, ipMax, IM_COL32(28, 56, 92, 224), 8.5f);
+            dl->AddRect(ip, ipMax, IM_COL32(103, 212, 255, 165), 8.5f, 0, 1.1f);
+            dl->AddLine(ImVec2(ip.x + 8, ip.y + 1), ImVec2(ipMax.x - 8, ip.y + 1), IM_COL32(255, 255, 255, 86), 1.0f);
         } else if (hov) {
-            dl->AddRectFilled(ip, ipMax, IM_COL32(255, 255, 255, 22), 8.5f);
+            dl->AddRectFilled(ip, ipMax, IM_COL32(255, 255, 255, 24), 8.5f);
         }
         ImVec2 ts = ImGui::CalcTextSize(labels[i]);
-        ImU32 tc = active ? IM_COL32(255, 255, 255, 255) : IM_COL32(203, 213, 225, hov ? 250 : 215);
+        ImU32 tc = active ? IM_COL32(255, 255, 255, 255) : IM_COL32(215, 226, 238, hov ? 250 : 225);
         DrawTextCrisp(dl, ImVec2(ip.x + (itemW - ts.x) * 0.5f, ip.y + ((h - pad * 2.0f) - ts.y) * 0.5f), tc, labels[i]);
     }
 
@@ -230,28 +224,27 @@ bool OverlayUI::GlassButton(
     float rnd = 10.0f;
 
     if (primary) {
-        // Multi-layer soft luminous cyan bottom/ambient glow halo (matches prototype!)
-        dl->AddRectFilled(ImVec2(p.x - 3, p.y + 1), ImVec2(pMax.x + 3, pMax.y + 6), IM_COL32(56, 189, 248, hov ? 44 : 28), rnd + 4.0f);
-        dl->AddRectFilled(ImVec2(p.x - 1, p.y), ImVec2(pMax.x + 1, pMax.y + 3), IM_COL32(14, 165, 233, hov ? 64 : 44), rnd + 2.0f);
+        // Multi-layer luminous cyan bottom/ambient glow halo
+        dl->AddRectFilled(ImVec2(p.x - 3, p.y + 1), ImVec2(pMax.x + 3, pMax.y + 6), IM_COL32(56, 189, 248, hov ? 52 : 34), rnd + 4.0f);
+        dl->AddRectFilled(ImVec2(p.x - 1, p.y), ImVec2(pMax.x + 1, pMax.y + 3), IM_COL32(14, 165, 233, hov ? 72 : 48), rnd + 2.0f);
 
         ImU32 bodyCol = down ? IM_COL32(14, 148, 212, 255) : (hov ? IM_COL32(74, 206, 255, 255) : IM_COL32(46, 184, 246, 255));
         dl->AddRectFilled(p, pMax, bodyCol, rnd);
-        // Glossy top specular sheen
-        dl->AddRectFilled(p, ImVec2(pMax.x, p.y + h * 0.48f), IM_COL32(255, 255, 255, 42), rnd, ImDrawFlags_RoundCornersTop);
-        dl->AddRect(p, pMax, IM_COL32(186, 230, 253, 210), rnd, 0, 1.2f);
+        dl->AddRectFilled(p, ImVec2(pMax.x, p.y + h * 0.48f), IM_COL32(255, 255, 255, 48), rnd, ImDrawFlags_RoundCornersTop);
+        dl->AddRect(p, pMax, IM_COL32(186, 230, 253, 215), rnd, 0, 1.2f);
     } else if (activeTint) {
-        dl->AddRectFilled(ImVec2(p.x - 2, p.y), ImVec2(pMax.x + 2, pMax.y + 4), IM_COL32(56, 189, 248, 36), rnd + 2.0f);
-        dl->AddRectFilled(p, pMax, IM_COL32(16, 98, 146, hov ? 240 : 220), rnd);
-        dl->AddRectFilled(p, ImVec2(pMax.x, p.y + h * 0.45f), IM_COL32(255, 255, 255, 22), rnd, ImDrawFlags_RoundCornersTop);
-        dl->AddRect(p, pMax, IM_COL32(96, 210, 255, 215), rnd, 0, 1.2f);
+        dl->AddRectFilled(ImVec2(p.x - 2, p.y), ImVec2(pMax.x + 2, pMax.y + 4), IM_COL32(56, 189, 248, 42), rnd + 2.0f);
+        dl->AddRectFilled(p, pMax, IM_COL32(16, 98, 146, hov ? 235 : 210), rnd);
+        dl->AddRectFilled(p, ImVec2(pMax.x, p.y + h * 0.45f), IM_COL32(255, 255, 255, 26), rnd, ImDrawFlags_RoundCornersTop);
+        dl->AddRect(p, pMax, IM_COL32(96, 210, 255, 220), rnd, 0, 1.2f);
     } else {
         if (hov) {
-            dl->AddRectFilled(ImVec2(p.x - 1, p.y), ImVec2(pMax.x + 1, pMax.y + 3), IM_COL32(56, 189, 248, 28), rnd + 2.0f);
+            dl->AddRectFilled(ImVec2(p.x - 1, p.y), ImVec2(pMax.x + 1, pMax.y + 3), IM_COL32(56, 189, 248, 32), rnd + 2.0f);
         }
-        ImU32 bg = down ? IM_COL32(36, 52, 82, 240) : (hov ? IM_COL32(32, 46, 74, 232) : IM_COL32(20, 30, 50, 215));
+        ImU32 bg = down ? IM_COL32(34, 52, 84, 228) : (hov ? IM_COL32(28, 44, 72, 216) : IM_COL32(16, 26, 46, 188));
         dl->AddRectFilled(p, pMax, bg, rnd);
-        dl->AddRectFilled(p, ImVec2(pMax.x, p.y + h * 0.44f), IM_COL32(255, 255, 255, hov ? 18 : 11), rnd, ImDrawFlags_RoundCornersTop);
-        dl->AddRect(p, pMax, hov ? IM_COL32(103, 212, 255, 145) : IM_COL32(255, 255, 255, 48), rnd, 0, 1.05f);
+        dl->AddRectFilled(p, ImVec2(pMax.x, p.y + h * 0.44f), IM_COL32(255, 255, 255, hov ? 22 : 14), rnd, ImDrawFlags_RoundCornersTop);
+        dl->AddRect(p, pMax, hov ? IM_COL32(103, 212, 255, 160) : IM_COL32(255, 255, 255, 56), rnd, 0, 1.05f);
     }
 
     const char* end = std::strstr(label, "##");
@@ -267,7 +260,7 @@ bool OverlayUI::GlassButton(
     float curX = p.x + (w - totalW) * 0.5f;
     float cy = p.y + h * 0.5f;
     ImU32 fg = primary ? IM_COL32(8, 16, 32, 255) : IM_COL32(248, 250, 252, 255);
-    ImU32 iconCol = primary ? IM_COL32(8, 16, 32, 255) : (activeTint ? IM_COL32(125, 211, 252, 255) : IM_COL32(148, 216, 255, 245));
+    ImU32 iconCol = primary ? IM_COL32(8, 16, 32, 255) : (activeTint ? IM_COL32(125, 211, 252, 255) : IM_COL32(148, 216, 255, 250));
 
     if (iconLeft != VecIcon::None) {
         DrawVectorIcon(dl, iconLeft, ImVec2(curX + iconR, cy), iconR, iconCol);
@@ -275,11 +268,8 @@ bool OverlayUI::GlassButton(
     }
     if (hasText) {
         ImVec2 tp(curX, cy - ts.y * 0.5f);
-        if (primary) {
-            dl->AddText(tp, fg, label, end);
-        } else {
-            DrawTextCrisp(dl, tp, fg, label, end);
-        }
+        if (primary) dl->AddText(tp, fg, label, end);
+        else DrawTextCrisp(dl, tp, fg, label, end);
         curX += ts.x + gap;
     }
     if (iconRight != VecIcon::None) {
@@ -296,8 +286,8 @@ void OverlayUI::RenderMiniHud(const ShaderTracker& tracker) {
     ImGui::SetNextWindowBgAlpha(0.76f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 6.0f));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.05f, 0.08f, 0.14f, 0.82f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.22f, 0.74f, 0.97f, 0.45f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.05f, 0.08f, 0.14f, 0.78f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.22f, 0.74f, 0.97f, 0.48f));
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                              ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav;
     if (ImGui::Begin("##MigotoMiniHud", nullptr, flags)) {
@@ -313,7 +303,8 @@ void OverlayUI::RenderMiniHud(const ShaderTracker& tracker) {
 void OverlayUI::Render(
     ProfileStore& store,
     ShaderTracker& tracker,
-    ID3D11ShaderResourceView* blurSrv,
+    const BackendCaps& caps,
+    uint64_t blurTexId,
     float screenW,
     float screenH,
     bool& isOpen) {
@@ -325,8 +316,9 @@ void OverlayUI::Render(
     style.WindowPadding = ImVec2(16.0f, 14.0f);
     style.ItemSpacing = ImVec2(8.0f, 10.0f);
 
-    float alpha = std::clamp(store.profile.glass_opacity, 0.48f, 0.94f);
-    style.Colors[ImGuiCol_WindowBg] = ImVec4(0.055f, 0.078f, 0.132f, alpha);
+    // Calibrated frosted glass tint: lets the live blurred game colors glow smoothly through!
+    float alpha = std::clamp(store.profile.glass_opacity, 0.25f, 0.88f);
+    style.Colors[ImGuiCol_WindowBg] = ImVec4(0.055f, 0.082f, 0.145f, alpha);
     style.Colors[ImGuiCol_Text] = ImVec4(0.97f, 0.98f, 1.0f, 1.0f);
 
     const float panelW = 360.0f;
@@ -340,32 +332,31 @@ void OverlayUI::Render(
         ImVec2 wSz = ImGui::GetWindowSize();
         ImVec2 wMax(wMin.x + wSz.x, wMin.y + wSz.y);
 
-        // 1. Soft outer drop shadow + dimmed real-time blurred backdrop so bright scenes never wash out text
+        // 1. Unified Real-Time Frosted Glass Backdrop (identical on BOTH DX11 & DX12!)
         ImDrawList* bgDl = ImGui::GetBackgroundDrawList();
-        bgDl->AddRectFilled(ImVec2(wMin.x - 4, wMin.y + 4), ImVec2(wMax.x + 4, wMax.y + 12), IM_COL32(0, 0, 0, 105), 22.0f);
-        if (blurSrv && screenW > 1.0f && screenH > 1.0f) {
+        bgDl->AddRectFilled(ImVec2(wMin.x - 4, wMin.y + 4), ImVec2(wMax.x + 4, wMax.y + 12), IM_COL32(0, 0, 0, 96), 22.0f);
+        if (blurTexId != 0 && screenW > 1.0f && screenH > 1.0f) {
             ImVec2 uvMin(std::clamp(wMin.x / screenW, 0.0f, 1.0f), std::clamp(wMin.y / screenH, 0.0f, 1.0f));
             ImVec2 uvMax(std::clamp(wMax.x / screenW, 0.0f, 1.0f), std::clamp(wMax.y / screenH, 0.0f, 1.0f));
             bgDl->AddImageRounded(
-                (ImTextureID)blurSrv, wMin, wMax, uvMin, uvMax, IM_COL32(128, 144, 174, 255), 18.0f);
+                (ImTextureID)(uintptr_t)blurTexId, wMin, wMax, uvMin, uvMax, IM_COL32(215, 224, 240, 255), 18.0f);
         }
 
-        // 2. Ambient top-left cyan glass glow + crisp luminous glass rim
+        // 2. Ambient luminous glass highlights + frosted crystal border
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->AddCircleFilled(ImVec2(wMin.x + 60.0f, wMin.y + 22.0f), 110.0f, IM_COL32(56, 189, 248, 22), 32);
-        dl->AddCircleFilled(ImVec2(wMax.x - 45.0f, wMax.y - 30.0f), 90.0f, IM_COL32(99, 102, 241, 18), 32);
-        dl->AddRect(wMin, wMax, IM_COL32(255, 255, 255, 58), 18.0f, 0, 1.25f);
-        dl->AddLine(ImVec2(wMin.x + 22.0f, wMin.y + 1.2f), ImVec2(wMax.x - 22.0f, wMin.y + 1.2f), IM_COL32(186, 230, 253, 120), 1.2f);
+        dl->AddCircleFilled(ImVec2(wMin.x + 62.0f, wMin.y + 20.0f), 115.0f, IM_COL32(56, 189, 248, 24), 32);
+        dl->AddCircleFilled(ImVec2(wMax.x - 45.0f, wMax.y - 28.0f), 95.0f, IM_COL32(99, 102, 241, 20), 32);
+        dl->AddRect(wMin, wMax, IM_COL32(255, 255, 255, 72), 18.0f, 0, 1.25f);
+        dl->AddLine(ImVec2(wMin.x + 22.0f, wMin.y + 1.2f), ImVec2(wMax.x - 22.0f, wMin.y + 1.2f), IM_COL32(210, 240, 255, 148), 1.2f);
 
         float contentW = panelW - 32.0f;
 
-        // ==================== 极简顶栏（棱镜矢量徽标 + 标题 + 后端标识 + 关闭） ====================
+        // ==================== 统一极简顶栏 ====================
         {
             ImVec2 hp = ImGui::GetCursorScreenPos();
-            // Prism icon badge (30x30) with soft cyan glow
-            dl->AddRectFilled(ImVec2(hp.x - 2, hp.y - 2), ImVec2(hp.x + 32, hp.y + 32), IM_COL32(56, 189, 248, 34), 10.0f);
-            dl->AddRectFilled(hp, ImVec2(hp.x + 30, hp.y + 30), IM_COL32(18, 46, 76, 235), 9.0f);
-            dl->AddRect(hp, ImVec2(hp.x + 30, hp.y + 30), IM_COL32(103, 212, 255, 185), 9.0f, 0, 1.15f);
+            dl->AddRectFilled(ImVec2(hp.x - 2, hp.y - 2), ImVec2(hp.x + 32, hp.y + 32), IM_COL32(56, 189, 248, 38), 10.0f);
+            dl->AddRectFilled(hp, ImVec2(hp.x + 30, hp.y + 30), IM_COL32(16, 44, 74, 228), 9.0f);
+            dl->AddRect(hp, ImVec2(hp.x + 30, hp.y + 30), IM_COL32(103, 212, 255, 195), 9.0f, 0, 1.15f);
             dl->AddTriangle(
                 ImVec2(hp.x + 15, hp.y + 6),
                 ImVec2(hp.x + 23.5f, hp.y + 22),
@@ -373,10 +364,11 @@ void OverlayUI::Render(
                 IM_COL32(125, 211, 252, 255), 1.9f);
 
             DrawTextCrisp(dl, ImVec2(hp.x + 40, hp.y + 0), IM_COL32(255, 255, 255, 255), "MigotoStudio");
-            const char* subLabel = tracker.isDx12Backend
-                ? (store.IsUnrealGame() ? "DX12 · 虚幻原生毛玻璃控制台" : "DX12 · 原生无绿字控制台")
-                : (store.IsUnrealGame() ? "DX11 · 虚幻 3Dmigoto 控制台" : "DX11 · 原生无绿字毛玻璃");
-            DrawTextCrisp(dl, ImVec2(hp.x + 40, hp.y + 16), IM_COL32(165, 198, 228, 235), subLabel);
+            char subBuf[64];
+            std::snprintf(subBuf, sizeof(subBuf), "%s · %s",
+                caps.apiTag ? caps.apiTag : "DX11",
+                caps.isUnreal ? "虚幻统一毛玻璃控制台" : "统一无绿字毛玻璃控制台");
+            DrawTextCrisp(dl, ImVec2(hp.x + 40, hp.y + 16), IM_COL32(175, 212, 244, 245), subBuf);
 
             ImGui::SetCursorScreenPos(ImVec2(hp.x + contentW - 28.0f, hp.y + 1.0f));
             if (GlassButton("##close", 28.0f, 28.0f, false, false, VecIcon::Close)) isOpen = false;
@@ -391,7 +383,7 @@ void OverlayUI::Render(
             if (m_activeTab == 1) store.RefreshMods();
         }
 
-        // ==================== Tab 0: 实时排查（原生 DX11/DX12 即时隐藏预览） ====================
+        // ==================== Tab 0: 实时排查 ====================
         if (m_activeTab == 0) {
             int kind = tracker.GetHuntKind();
             const char* kinds[3] = { "像素 PS", "顶点 VS", "网格 IB" };
@@ -411,11 +403,11 @@ void OverlayUI::Render(
                 }
             }
 
-            // Elevated obsidian readout card
+            // Elevated obsidian readout card (high readability over live blur)
             ImVec2 cp = ImGui::GetCursorScreenPos();
             float cardH = 64.0f;
-            dl->AddRectFilled(cp, ImVec2(cp.x + contentW, cp.y + cardH), IM_COL32(8, 13, 25, 208), 12.0f);
-            dl->AddRect(cp, ImVec2(cp.x + contentW, cp.y + cardH), IM_COL32(255, 255, 255, 36), 12.0f, 0, 1.0f);
+            dl->AddRectFilled(cp, ImVec2(cp.x + contentW, cp.y + cardH), IM_COL32(8, 13, 25, 182), 12.0f);
+            dl->AddRect(cp, ImVec2(cp.x + contentW, cp.y + cardH), IM_COL32(255, 255, 255, 42), 12.0f, 0, 1.0f);
 
             char idxBuf[64];
             if (total == 0) std::snprintf(idxBuf, sizeof(idxBuf), "等待画面渲染 (0 / 0)");
@@ -427,13 +419,13 @@ void OverlayUI::Render(
             DrawTextCrisp(
                 dl,
                 ImVec2(cp.x + 12, cp.y + 36),
-                curHash.empty() ? IM_COL32(180, 196, 218, 225) : IM_COL32(103, 212, 255, 255),
+                curHash.empty() ? IM_COL32(190, 206, 226, 235) : IM_COL32(103, 212, 255, 255),
                 hashDisplay.c_str());
 
             const char* pillTxt = comparing ? "原画对比" : (alreadySaved ? "已保存" : (hunting ? "预览隐藏" : "待机"));
-            ImU32 pillBg = comparing ? IM_COL32(14, 116, 168, 190) : (alreadySaved ? IM_COL32(6, 95, 70, 205) : (hunting ? IM_COL32(146, 64, 14, 205) : IM_COL32(30, 41, 59, 195)));
-            ImU32 pillBd = comparing ? IM_COL32(103, 212, 255, 190) : (alreadySaved ? IM_COL32(52, 211, 153, 190) : (hunting ? IM_COL32(251, 191, 36, 190) : IM_COL32(255, 255, 255, 48)));
-            ImU32 pillFg = comparing ? IM_COL32(224, 242, 254, 255) : (alreadySaved ? IM_COL32(167, 243, 208, 255) : (hunting ? IM_COL32(254, 243, 199, 255) : IM_COL32(226, 232, 240, 230)));
+            ImU32 pillBg = comparing ? IM_COL32(14, 116, 168, 195) : (alreadySaved ? IM_COL32(6, 95, 70, 205) : (hunting ? IM_COL32(146, 64, 14, 205) : IM_COL32(30, 41, 59, 195)));
+            ImU32 pillBd = comparing ? IM_COL32(103, 212, 255, 195) : (alreadySaved ? IM_COL32(52, 211, 153, 195) : (hunting ? IM_COL32(251, 191, 36, 195) : IM_COL32(255, 255, 255, 52)));
+            ImU32 pillFg = comparing ? IM_COL32(224, 242, 254, 255) : (alreadySaved ? IM_COL32(167, 243, 208, 255) : (hunting ? IM_COL32(254, 243, 199, 255) : IM_COL32(226, 232, 240, 238)));
             ImVec2 pts = ImGui::CalcTextSize(pillTxt);
             float pw = pts.x + 16.0f;
             dl->AddRectFilled(ImVec2(cp.x + contentW - pw - 10, cp.y + 9), ImVec2(cp.x + contentW - 10, cp.y + 31), pillBg, 11.0f);
@@ -442,7 +434,6 @@ void OverlayUI::Render(
 
             ImGui::SetCursorScreenPos(ImVec2(cp.x, cp.y + cardH + 10.0f));
 
-            // 4-button transport bar with CRISP VECTOR ICONS (zero '?' ever!)
             float bw = (contentW - 18.0f) / 4.0f;
             if (GlassButton("上个##prev", bw, 36.0f, false, false, VecIcon::Prev)) { tracker.StepPrev(); }
             ImGui::SameLine(0.0f, 6.0f);
@@ -452,7 +443,6 @@ void OverlayUI::Render(
             ImGui::SameLine(0.0f, 6.0f);
             if (GlassButton("重置##rst", bw, 36.0f, false, false, VecIcon::Reset)) { tracker.ResetHunt(); SetToast("已退出当前排查预览"); }
 
-            // Luminous primary CTA with vector check icon
             const char* cta = alreadySaved ? "已在永久隐藏清单中##save" : "永久隐藏并保存（下次启动自动生效）##save";
             if (GlassButton(cta, contentW, 40.0f, !alreadySaved, alreadySaved, VecIcon::Check)) {
                 if (!curHash.empty()) {
@@ -478,7 +468,7 @@ void OverlayUI::Render(
             if (store.profile.hidden_rules.empty()) {
                 ImVec2 ep = ImGui::GetCursorScreenPos();
                 dl->AddRectFilled(ep, ImVec2(ep.x + contentW, ep.y + 42.0f), IM_COL32(8, 13, 25, 170), 10.0f);
-                DrawTextCrisp(dl, ImVec2(ep.x + 12, ep.y + 13), IM_COL32(190, 206, 224, 235), "暂无隐藏规则，切到「排查」找到目标保存即可");
+                DrawTextCrisp(dl, ImVec2(ep.x + 12, ep.y + 13), IM_COL32(205, 218, 234, 240), "暂无隐藏规则，切到「排查」找到目标保存即可");
                 ImGui::SetCursorScreenPos(ImVec2(ep.x, ep.y + 48.0f));
             } else {
                 for (size_t i = 0; i < store.profile.hidden_rules.size(); ++i) {
@@ -486,17 +476,17 @@ void OverlayUI::Render(
                     ImGui::PushID((int)i);
                     ImVec2 rp = ImGui::GetCursorScreenPos();
                     float rh = 44.0f;
-                    dl->AddRectFilled(rp, ImVec2(rp.x + contentW, rp.y + rh), IM_COL32(8, 13, 25, 195), 11.0f);
-                    dl->AddRect(rp, ImVec2(rp.x + contentW, rp.y + rh), IM_COL32(255, 255, 255, 32), 11.0f, 0, 1.0f);
+                    dl->AddRectFilled(rp, ImVec2(rp.x + contentW, rp.y + rh), IM_COL32(8, 13, 25, 182), 11.0f);
+                    dl->AddRect(rp, ImVec2(rp.x + contentW, rp.y + rh), IM_COL32(255, 255, 255, 38), 11.0f, 0, 1.0f);
 
-                    ImU32 kBg = (r.kind == "VS") ? IM_COL32(91, 33, 182, 185) : (r.kind == "IB" ? IM_COL32(146, 64, 14, 185) : IM_COL32(14, 116, 168, 185));
+                    ImU32 kBg = (r.kind == "VS") ? IM_COL32(91, 33, 182, 195) : (r.kind == "IB" ? IM_COL32(146, 64, 14, 195) : IM_COL32(14, 116, 168, 195));
                     ImU32 kFg = (r.kind == "VS") ? IM_COL32(233, 213, 255, 255) : (r.kind == "IB" ? IM_COL32(254, 243, 199, 255) : IM_COL32(224, 242, 254, 255));
                     dl->AddRectFilled(ImVec2(rp.x + 10, rp.y + 11), ImVec2(rp.x + 40, rp.y + 33), kBg, 7.0f);
                     DrawTextCrisp(dl, ImVec2(rp.x + 16, rp.y + 14), kFg, r.kind.c_str());
 
                     DrawTextCrisp(dl, ImVec2(rp.x + 48, rp.y + 6), IM_COL32(255, 255, 255, 255), r.name.c_str());
                     std::string shortHash = r.hash.size() > 14 ? r.hash.substr(0, 14) : r.hash;
-                    DrawTextCrisp(dl, ImVec2(rp.x + 48, rp.y + 24), IM_COL32(165, 198, 228, 225), shortHash.c_str());
+                    DrawTextCrisp(dl, ImVec2(rp.x + 48, rp.y + 24), IM_COL32(175, 210, 240, 235), shortHash.c_str());
 
                     ImGui::SetCursorScreenPos(ImVec2(rp.x + contentW - 76.0f, rp.y + 9.0f));
                     if (GlassButton(r.enabled ? "开##t" : "关##t", 36.0f, 26.0f, false, r.enabled)) {
@@ -529,27 +519,26 @@ void OverlayUI::Render(
                 }
             }
         }
-        // ==================== Tab 2: 画面诊断与虚幻画质优化 ====================
+        // ==================== Tab 2: 画面诊断与引擎画质优化 ====================
         else if (m_activeTab == 2) {
             auto st = tracker.GetStats();
             ImVec2 sp = ImGui::GetCursorScreenPos();
             float sh = 58.0f;
-            dl->AddRectFilled(sp, ImVec2(sp.x + contentW, sp.y + sh), IM_COL32(8, 13, 25, 208), 12.0f);
-            dl->AddRect(sp, ImVec2(sp.x + contentW, sp.y + sh), IM_COL32(255, 255, 255, 36), 12.0f, 0, 1.0f);
+            dl->AddRectFilled(sp, ImVec2(sp.x + contentW, sp.y + sh), IM_COL32(8, 13, 25, 182), 12.0f);
+            dl->AddRect(sp, ImVec2(sp.x + contentW, sp.y + sh), IM_COL32(255, 255, 255, 42), 12.0f, 0, 1.0f);
             char line1[96], line2[96];
             std::snprintf(line1, sizeof(line1), "实时帧率: %.0f FPS (%.1f ms)   DrawCalls: %u", st.fps, st.frameMs, st.drawCalls);
             std::snprintf(line2, sizeof(line2), "活跃 PS: %zu · VS: %zu · IB: %zu   已跳过: %u", st.psCount, st.vsCount, st.ibCount, st.skippedDraws);
             DrawTextCrisp(dl, ImVec2(sp.x + 12, sp.y + 9), IM_COL32(103, 212, 255, 255), line1);
-            DrawTextCrisp(dl, ImVec2(sp.x + 12, sp.y + 33), IM_COL32(226, 232, 240, 240), line2);
+            DrawTextCrisp(dl, ImVec2(sp.x + 12, sp.y + 33), IM_COL32(226, 232, 240, 245), line2);
             ImGui::SetCursorScreenPos(ImVec2(sp.x, sp.y + sh + 10.0f));
 
-            if (!tracker.isDx12Backend) {
+            if (caps.supportsWireframe) {
                 GlassToggle("wire", "线框透视模式（Wireframe · 排查模型结构）", &tracker.wireframeMode);
             }
             GlassToggle("hud", "角落迷你性能 HUD（收起面板时常驻显示）", &tracker.showMiniFpsHud);
 
-            // Unreal Engine Post-Processing Quick Tweaks (Engine.ini)
-            if (store.IsUnrealGame()) {
+            if (caps.isUnreal) {
                 ImGui::Spacing();
                 ImVec2 up = ImGui::GetCursorScreenPos();
                 DrawTextCrisp(dl, up, IM_COL32(125, 211, 252, 255), "虚幻引擎画质去糊优化（写入 Engine.ini）");
@@ -567,7 +556,7 @@ void OverlayUI::Render(
                 }
             }
 
-            if (!tracker.isDx12Backend) {
+            if (caps.supportsStereo3d) {
                 ImGui::Spacing();
                 if (GlassToggle("stereo", "启用立体 3D 输出（3Dmigoto Stereo）", &store.profile.stereo_enabled)) {
                     store.SaveAndApply();
@@ -582,15 +571,13 @@ void OverlayUI::Render(
                 }
             }
         }
-        // ==================== Tab 3: 毛玻璃外观与偏好 ====================
+        // ==================== Tab 3: 统一毛玻璃外观与偏好 ====================
         else if (m_activeTab == 3) {
             float opPct = store.profile.glass_opacity * 100.0f;
-            if (GlassSlider("op", "毛玻璃背景不透明度", &opPct, 48.0f, 94.0f, "%.0f%%")) {
+            if (GlassSlider("op", "毛玻璃背景不透明度", &opPct, 25.0f, 88.0f, "%.0f%%")) {
                 store.profile.glass_opacity = opPct / 100.0f;
             }
-            if (!tracker.isDx12Backend) {
-                GlassSlider("bl", "高斯模糊强度", &store.profile.glass_blur, 0.0f, 40.0f, "%.0f px");
-            }
+            GlassSlider("bl", "高斯模糊强度", &store.profile.glass_blur, 0.0f, 40.0f, "%.0f px");
 
             const char* sides[2] = { "停靠左侧", "停靠右侧" };
             GlassSegmented("dock", sides, 2, &dockSide, contentW);
@@ -604,22 +591,20 @@ void OverlayUI::Render(
             }
         }
 
-        // Sleek toast pill banner
         if (!m_toast.empty() && ImGui::GetTime() < m_toastUntil) {
             ImVec2 tp = ImGui::GetCursorScreenPos();
             float th = 28.0f;
             dl->AddRectFilled(tp, ImVec2(tp.x + contentW, tp.y + th), IM_COL32(6, 78, 59, 215), 9.0f);
-            dl->AddRect(tp, ImVec2(tp.x + contentW, tp.y + th), IM_COL32(52, 211, 153, 190), 9.0f, 0, 1.0f);
+            dl->AddRect(tp, ImVec2(tp.x + contentW, tp.y + th), IM_COL32(52, 211, 153, 195), 9.0f, 0, 1.0f);
             DrawTextCrisp(dl, ImVec2(tp.x + 12, tp.y + 6), IM_COL32(209, 250, 229, 255), m_toast.c_str());
             ImGui::SetCursorScreenPos(ImVec2(tp.x, tp.y + th + 6.0f));
         }
 
-        // Minimal frosted footer
         ImVec2 fp = ImGui::GetCursorScreenPos();
-        dl->AddLine(ImVec2(fp.x, fp.y + 2), ImVec2(fp.x + contentW, fp.y + 2), IM_COL32(255, 255, 255, 34), 1.0f);
+        dl->AddLine(ImVec2(fp.x, fp.y + 2), ImVec2(fp.x + contentW, fp.y + 2), IM_COL32(255, 255, 255, 40), 1.0f);
         ImGui::SetCursorScreenPos(ImVec2(fp.x, fp.y + 10.0f));
         dl->AddCircleFilled(ImVec2(fp.x + 5, fp.y + 19), 3.8f, IM_COL32(52, 211, 153, 255));
-        DrawTextCrisp(dl, ImVec2(fp.x + 15, fp.y + 12), IM_COL32(203, 213, 225, 235), "Insert 呼出/隐藏 · 启动自动载入");
+        DrawTextCrisp(dl, ImVec2(fp.x + 15, fp.y + 12), IM_COL32(215, 226, 238, 240), "Insert 呼出/隐藏 · 启动自动载入");
         ImGui::SetCursorScreenPos(ImVec2(fp.x + contentW - 88.0f, fp.y + 8.0f));
         if (GlassButton("重载 F10##f10", 88.0f, 26.0f, false, false, VecIcon::Reload)) {
             store.TriggerF10Reload();

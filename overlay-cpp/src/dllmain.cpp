@@ -11,6 +11,7 @@
 #include <imgui_impl_win32.h>
 #include <imgui_impl_dx11.h>
 
+#include "backend_types.h"
 #include "profile_store.h"
 #include "shader_tracker.h"
 #include "glass_blur.h"
@@ -47,9 +48,11 @@ using PFN_IASetIndexBuffer = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D
 using PFN_DrawIndexed = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, INT);
 using PFN_Draw = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT);
 
-// DX12 hooks
+// DX12 hooks (including ID3D12Device2::CreatePipelineState & ID3D12Device4::CreateCommandList1 used by UE4/UE5!)
 using PFN_CreateGraphicsPSO = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_GRAPHICS_PIPELINE_STATE_DESC*, REFIID, void**);
+using PFN_CreatePipelineStateStream = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device2*, const D3D12_PIPELINE_STATE_STREAM_DESC*, REFIID, void**);
 using PFN_CreateCommandList = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, UINT, D3D12_COMMAND_LIST_TYPE, ID3D12CommandAllocator*, ID3D12PipelineState*, REFIID, void**);
+using PFN_CreateCommandList1 = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device4*, UINT, D3D12_COMMAND_LIST_TYPE, D3D12_COMMAND_LIST_FLAGS, REFIID, void**);
 using PFN_Dx12Reset = HRESULT(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, ID3D12CommandAllocator*, ID3D12PipelineState*);
 using PFN_Dx12DrawInstanced = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, UINT, UINT, UINT);
 using PFN_Dx12DrawIndexedInstanced = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, UINT, UINT, INT, UINT);
@@ -84,7 +87,9 @@ static PFN_DrawIndexed g_origDrawIndexed = nullptr;
 static PFN_Draw g_origDraw = nullptr;
 
 static PFN_CreateGraphicsPSO g_origCreateGraphicsPSO = nullptr;
+static PFN_CreatePipelineStateStream g_origCreatePipelineStateStream = nullptr;
 static PFN_CreateCommandList g_origCreateCommandList = nullptr;
+static PFN_CreateCommandList1 g_origCreateCommandList1 = nullptr;
 static PFN_Dx12Reset g_origDx12Reset = nullptr;
 static PFN_Dx12DrawInstanced g_origDx12DrawInstanced = nullptr;
 static PFN_Dx12DrawIndexedInstanced g_origDx12DrawIndexedInstanced = nullptr;
@@ -158,7 +163,6 @@ static void EnsureRealD3D11() {
 
 static void EnsureRealDXGI() {
     if (g_realDXGI) return;
-    // Chain to dxgi_orig_proxy.dll if present (e.g., existing ReShade dxgi.dll)
     auto dir = GetSelfDir();
     if (!dir.empty()) {
         std::wstring origProxy = dir + L"\\dxgi_orig_proxy.dll";
@@ -322,7 +326,7 @@ static void HookDx12CommandListVtable(ID3D12GraphicsCommandList* cmdList) {
 static HRESULT STDMETHODCALLTYPE HookedCreateGraphicsPSO(
     ID3D12Device* dev, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* pDesc, REFIID riid, void** ppPSO) {
     HRESULT hr = g_origCreateGraphicsPSO(dev, pDesc, riid, ppPSO);
-    if (SUCCEEDED(hr) && pDesc && ppPSO && *ppPSO) {
+    if (SUCCEEDED(hr) && !g_inOverlayRender && pDesc && ppPSO && *ppPSO) {
         auto* pso = reinterpret_cast<ID3D12PipelineState*>(*ppPSO);
         g_tracker.RegisterDx12Pso(
             pso,
@@ -332,10 +336,107 @@ static HRESULT STDMETHODCALLTYPE HookedCreateGraphicsPSO(
     return hr;
 }
 
+template <typename T>
+struct alignas(void*) PsoStreamSubobject {
+    D3D12_PIPELINE_STATE_SUBOBJECT_TYPE type;
+    T value;
+};
+
+// Safely extract PS & VS shader bytecodes from UE4/UE5 D3D12_PIPELINE_STATE_STREAM_DESC!
+static void ParsePsoStreamAndRegister(ID3D12PipelineState* pso, const D3D12_PIPELINE_STATE_STREAM_DESC* pDesc) {
+    if (!pso || !pDesc || !pDesc->pPipelineStateSubobjectStream || pDesc->SizeInBytes < sizeof(void*)) return;
+
+    const uint8_t* base = reinterpret_cast<const uint8_t*>(pDesc->pPipelineStateSubobjectStream);
+    const size_t total = pDesc->SizeInBytes;
+
+    const void* psData = nullptr; size_t psLen = 0;
+    const void* vsData = nullptr; size_t vsLen = 0;
+
+    size_t off = 0;
+    while (off + sizeof(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE) <= total) {
+        auto subType = *reinterpret_cast<const D3D12_PIPELINE_STATE_SUBOBJECT_TYPE*>(base + off);
+        size_t step = 0;
+
+        switch (subType) {
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE: step = sizeof(PsoStreamSubobject<ID3D12RootSignature*>); break;
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_VS: {
+            step = sizeof(PsoStreamSubobject<D3D12_SHADER_BYTECODE>);
+            if (off + step <= total) {
+                const auto* item = reinterpret_cast<const PsoStreamSubobject<D3D12_SHADER_BYTECODE>*>(base + off);
+                vsData = item->value.pShaderBytecode;
+                vsLen = item->value.BytecodeLength;
+            }
+            break;
+        }
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS: {
+            step = sizeof(PsoStreamSubobject<D3D12_SHADER_BYTECODE>);
+            if (off + step <= total) {
+                const auto* item = reinterpret_cast<const PsoStreamSubobject<D3D12_SHADER_BYTECODE>*>(base + off);
+                psData = item->value.pShaderBytecode;
+                psLen = item->value.BytecodeLength;
+            }
+            break;
+        }
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DS:
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_HS:
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_GS:
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_CS:
+            step = sizeof(PsoStreamSubobject<D3D12_SHADER_BYTECODE>); break;
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_STREAM_OUTPUT: step = sizeof(PsoStreamSubobject<D3D12_STREAM_OUTPUT_DESC>); break;
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND: step = sizeof(PsoStreamSubobject<D3D12_BLEND_DESC>); break;
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK: step = sizeof(PsoStreamSubobject<UINT>); break;
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER: step = sizeof(PsoStreamSubobject<D3D12_RASTERIZER_DESC>); break;
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL: step = sizeof(PsoStreamSubobject<D3D12_DEPTH_STENCIL_DESC>); break;
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_INPUT_LAYOUT: step = sizeof(PsoStreamSubobject<D3D12_INPUT_LAYOUT_DESC>); break;
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_IB_STRIP_CUT_VALUE: step = sizeof(PsoStreamSubobject<D3D12_INDEX_BUFFER_STRIP_CUT_VALUE>); break;
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PRIMITIVE_TOPOLOGY: step = sizeof(PsoStreamSubobject<D3D12_PRIMITIVE_TOPOLOGY_TYPE>); break;
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS: step = sizeof(PsoStreamSubobject<D3D12_RT_FORMAT_ARRAY>); break;
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT: step = sizeof(PsoStreamSubobject<DXGI_FORMAT>); break;
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_DESC: step = sizeof(PsoStreamSubobject<DXGI_SAMPLE_DESC>); break;
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_NODE_MASK: step = sizeof(PsoStreamSubobject<UINT>); break;
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_CACHED_PSO: step = sizeof(PsoStreamSubobject<D3D12_CACHED_PIPELINE_STATE>); break;
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_FLAGS: step = sizeof(PsoStreamSubobject<D3D12_PIPELINE_STATE_FLAGS>); break;
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL1: step = sizeof(PsoStreamSubobject<D3D12_DEPTH_STENCIL_DESC1>); break;
+        case D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_VIEW_INSTANCING: step = sizeof(PsoStreamSubobject<D3D12_VIEW_INSTANCING_DESC>); break;
+        default:
+            step = 0; break;
+        }
+
+        if (step == 0 || off + step > total) break;
+        off += step;
+    }
+
+    if (psData || vsData) {
+        g_tracker.RegisterDx12Pso(pso, psData, psLen, vsData, vsLen);
+    }
+}
+
+static HRESULT STDMETHODCALLTYPE HookedCreatePipelineStateStream(
+    ID3D12Device2* dev, const D3D12_PIPELINE_STATE_STREAM_DESC* pDesc, REFIID riid, void** ppPSO) {
+    HRESULT hr = g_origCreatePipelineStateStream(dev, pDesc, riid, ppPSO);
+    if (SUCCEEDED(hr) && !g_inOverlayRender && pDesc && ppPSO && *ppPSO) {
+        ParsePsoStreamAndRegister(reinterpret_cast<ID3D12PipelineState*>(*ppPSO), pDesc);
+    }
+    return hr;
+}
+
 static HRESULT STDMETHODCALLTYPE HookedCreateCommandList(
     ID3D12Device* dev, UINT nodeMask, D3D12_COMMAND_LIST_TYPE type,
     ID3D12CommandAllocator* alloc, ID3D12PipelineState* initState, REFIID riid, void** ppCmdList) {
     HRESULT hr = g_origCreateCommandList(dev, nodeMask, type, alloc, initState, riid, ppCmdList);
+    if (SUCCEEDED(hr) && !g_inOverlayRender && type == D3D12_COMMAND_LIST_TYPE_DIRECT && ppCmdList && *ppCmdList) {
+        Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> gcl;
+        if (SUCCEEDED(reinterpret_cast<IUnknown*>(*ppCmdList)->QueryInterface(IID_PPV_ARGS(&gcl))) && gcl) {
+            HookDx12CommandListVtable(gcl.Get());
+        }
+    }
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE HookedCreateCommandList1(
+    ID3D12Device4* dev, UINT nodeMask, D3D12_COMMAND_LIST_TYPE type,
+    D3D12_COMMAND_LIST_FLAGS flags, REFIID riid, void** ppCmdList) {
+    HRESULT hr = g_origCreateCommandList1(dev, nodeMask, type, flags, riid, ppCmdList);
     if (SUCCEEDED(hr) && !g_inOverlayRender && type == D3D12_COMMAND_LIST_TYPE_DIRECT && ppCmdList && *ppCmdList) {
         Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> gcl;
         if (SUCCEEDED(reinterpret_cast<IUnknown*>(*ppCmdList)->QueryInterface(IID_PPV_ARGS(&gcl))) && gcl) {
@@ -356,6 +457,23 @@ static void HookDx12Device(ID3D12Device* dev) {
     if (!v) return;
     if (MH_CreateHook(v[10], reinterpret_cast<void*>(&HookedCreateGraphicsPSO), reinterpret_cast<void**>(&g_origCreateGraphicsPSO)) == MH_OK) MH_EnableHook(v[10]);
     if (MH_CreateHook(v[12], reinterpret_cast<void*>(&HookedCreateCommandList), reinterpret_cast<void**>(&g_origCreateCommandList)) == MH_OK) MH_EnableHook(v[12]);
+
+    Microsoft::WRL::ComPtr<ID3D12Device2> dev2;
+    if (SUCCEEDED(dev->QueryInterface(IID_PPV_ARGS(&dev2))) && dev2) {
+        void** v2 = *reinterpret_cast<void***>(dev2.Get());
+        if (v2 && MH_CreateHook(v2[47], reinterpret_cast<void*>(&HookedCreatePipelineStateStream), reinterpret_cast<void**>(&g_origCreatePipelineStateStream)) == MH_OK) {
+            MH_EnableHook(v2[47]);
+        }
+    }
+
+    Microsoft::WRL::ComPtr<ID3D12Device4> dev4;
+    if (SUCCEEDED(dev->QueryInterface(IID_PPV_ARGS(&dev4))) && dev4) {
+        void** v4 = *reinterpret_cast<void***>(dev4.Get());
+        if (v4 && MH_CreateHook(v4[51], reinterpret_cast<void*>(&HookedCreateCommandList1), reinterpret_cast<void**>(&g_origCreateCommandList1)) == MH_OK) {
+            MH_EnableHook(v4[51]);
+        }
+    }
+
     g_dx12DeviceHooked = true;
 }
 
@@ -439,14 +557,22 @@ static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT SyncInte
                 bool ok = g_dx12Backend.Init(sc, g_dx12Queue.Get(), g_gameHwnd);
                 g_inOverlayRender = false;
                 if (ok) {
+                    // GUARANTEE 100% CommandList vtable capture even for UE4/UE5 command lists created before Present!
+                    HookDx12CommandListVtable(g_dx12Backend.GetCommandList());
                     g_origWndProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(g_gameHwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(HookedWndProc)));
                     g_imguiInited = true;
                 }
             }
         }
         if (g_imguiInited && (g_panelOpen || g_tracker.showMiniFpsHud)) {
+            BackendCaps caps;
+            caps.apiTag = "DX12";
+            caps.isUnreal = g_store.IsUnrealGame();
+            caps.supportsWireframe = false;
+            caps.supportsStereo3d = false;
+
             g_inOverlayRender = true;
-            g_dx12Backend.RenderFrame(sc, g_store, g_tracker, g_ui, g_panelOpen);
+            g_dx12Backend.RenderFrame(sc, g_store, g_tracker, caps, g_ui, g_panelOpen);
             g_inOverlayRender = false;
         }
         return g_origPresent(sc, SyncInterval, Flags);
@@ -493,7 +619,7 @@ static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT SyncInte
         g_inOverlayRender = true;
         if (!g_rtv) CreateRenderTarget(sc);
         Microsoft::WRL::ComPtr<ID3D11Texture2D> bb;
-        ID3D11ShaderResourceView* blurSrv = nullptr;
+        uint64_t blurTexId = 0;
         float sw = 1280.0f, sh = 720.0f;
 
         if (SUCCEEDED(sc->GetBuffer(0, IID_PPV_ARGS(&bb))) && bb) {
@@ -502,9 +628,16 @@ static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT SyncInte
             sw = (float)d.Width;
             sh = (float)d.Height;
             if (g_panelOpen) {
-                blurSrv = g_blur.RenderBlur(g_device.Get(), g_ctx.Get(), bb.Get(), g_store.profile.glass_blur);
+                ID3D11ShaderResourceView* blurSrv = g_blur.RenderBlur(g_device.Get(), g_ctx.Get(), bb.Get(), g_store.profile.glass_blur);
+                blurTexId = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(blurSrv));
             }
         }
+
+        BackendCaps caps;
+        caps.apiTag = "DX11";
+        caps.isUnreal = g_store.IsUnrealGame();
+        caps.supportsWireframe = true;
+        caps.supportsStereo3d = true;
 
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
@@ -512,7 +645,7 @@ static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT SyncInte
 
         g_ui.RenderMiniHud(g_tracker);
         if (g_panelOpen) {
-            g_ui.Render(g_store, g_tracker, blurSrv, sw, sh, g_panelOpen);
+            g_ui.Render(g_store, g_tracker, caps, blurTexId, sw, sh, g_panelOpen);
         }
 
         ImGui::Render();
@@ -530,7 +663,6 @@ static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT SyncInte
 static void HookSwapChainInstance(IDXGISwapChain* sc, IUnknown* pDevice) {
     if (!sc) return;
 
-    // Detect whether this swapchain is DX12 (ID3D12CommandQueue) or DX11 (ID3D11Device)
     if (pDevice) {
         Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue;
         if (SUCCEEDED(pDevice->QueryInterface(IID_PPV_ARGS(&queue))) && queue) {
@@ -658,7 +790,7 @@ extern "C" HRESULT WINAPI Proxy_D3D11CreateDeviceAndSwapChain(
     return hr;
 }
 
-// ==================== Exported DXGI Proxy Functions (Universal DX12 / DX11) ====================
+// ==================== Exported DXGI Proxy Functions ====================
 extern "C" HRESULT WINAPI Proxy_CreateDXGIFactory(REFIID riid, void** ppFactory) {
     EnsureRealDXGI();
     if (!g_origCreateDXGIFactory) return E_FAIL;

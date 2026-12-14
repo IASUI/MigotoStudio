@@ -5,8 +5,10 @@
 #include <wrl/client.h>
 #include <vector>
 
+#include "backend_types.h"
 #include "profile_store.h"
 #include "shader_tracker.h"
+#include "dx12_blur.h"
 #include "overlay_ui.h"
 
 class Dx12OverlayBackend {
@@ -16,11 +18,13 @@ public:
         IDXGISwapChain* sc,
         ProfileStore& store,
         ShaderTracker& tracker,
+        const BackendCaps& caps,
         OverlayUI& ui,
         bool& panelOpen);
     void OnBeforeResizeBuffers();
     void Shutdown();
     bool IsInitialized() const { return m_inited; }
+    ID3D12GraphicsCommandList* GetCommandList() const { return m_cmdList.Get(); }
 
 private:
     struct FrameCtx {
@@ -47,5 +51,6 @@ private:
     HANDLE m_fenceEvent = nullptr;
     UINT64 m_fenceValue = 0;
 
+    Dx12GlassBlur m_blur;
     std::vector<FrameCtx> m_frames;
 };

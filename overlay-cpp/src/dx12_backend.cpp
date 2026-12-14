@@ -18,17 +18,16 @@ bool Dx12OverlayBackend::Init(IDXGISwapChain* sc, ID3D12CommandQueue* queue, HWN
     m_bufferCount = (sd.BufferCount > 0 && sd.BufferCount <= 8) ? sd.BufferCount : 2;
     m_rtvFormat = sd.BufferDesc.Format;
 
-    // RTV descriptor heap
     D3D12_DESCRIPTOR_HEAP_DESC rtvDesc = {};
     rtvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
     rtvDesc.NumDescriptors = m_bufferCount;
     rtvDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
     if (FAILED(m_device->CreateDescriptorHeap(&rtvDesc, IID_PPV_ARGS(&m_rtvHeap)))) return false;
 
-    // SRV descriptor heap (shader-visible, for ImGui font texture)
+    // 4 SRV descriptors: [0] ImGui Font, [1] Backbuffer copy, [2] BlurA, [3] BlurB final output
     D3D12_DESCRIPTOR_HEAP_DESC srvDesc = {};
     srvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    srvDesc.NumDescriptors = 1;
+    srvDesc.NumDescriptors = 4;
     srvDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     if (FAILED(m_device->CreateDescriptorHeap(&srvDesc, IID_PPV_ARGS(&m_srvHeap)))) return false;
 
@@ -50,6 +49,7 @@ bool Dx12OverlayBackend::Init(IDXGISwapChain* sc, ID3D12CommandQueue* queue, HWN
     m_fenceEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 
     if (!CreateBackBufferTargets(sc3.Get())) return false;
+    m_blur.Init(m_device.Get(), m_srvHeap.Get());
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -116,6 +116,7 @@ void Dx12OverlayBackend::WaitForGpu() {
 void Dx12OverlayBackend::OnBeforeResizeBuffers() {
     if (!m_inited) return;
     WaitForGpu();
+    m_blur.ReleaseTargets();
     ReleaseBackBufferTargets();
 }
 
@@ -123,6 +124,7 @@ void Dx12OverlayBackend::RenderFrame(
     IDXGISwapChain* sc,
     ProfileStore& store,
     ShaderTracker& tracker,
+    const BackendCaps& caps,
     OverlayUI& ui,
     bool& panelOpen) {
     if (!m_inited || !sc || !m_queue) return;
@@ -139,8 +141,17 @@ void Dx12OverlayBackend::RenderFrame(
 
     auto& frame = m_frames[idx];
     D3D12_RESOURCE_DESC desc = frame.backBuffer->GetDesc();
-    float sw = static_cast<float>(desc.Width);
-    float sh = static_cast<float>(desc.Height);
+    UINT w = static_cast<UINT>(desc.Width);
+    UINT h = desc.Height;
+    float sw = static_cast<float>(w);
+    float sh = static_cast<float>(h);
+
+    // Ensure blur targets exist before ImGui::NewFrame so we have the stable GPU texture ID for this frame
+    uint64_t blurTexId = 0;
+    bool wantBlur = panelOpen && store.profile.glass_blur >= 1.0f && desc.SampleDesc.Count == 1;
+    if (wantBlur && m_blur.EnsureTargets(m_device.Get(), m_srvHeap.Get(), w, h, desc.Format)) {
+        blurTexId = m_blur.GetOutputTexId();
+    }
 
     ImGui_ImplDX12_NewFrame();
     ImGui_ImplWin32_NewFrame();
@@ -148,33 +159,46 @@ void Dx12OverlayBackend::RenderFrame(
 
     ui.RenderMiniHud(tracker);
     if (panelOpen) {
-        ui.Render(store, tracker, nullptr, sw, sh, panelOpen);
+        ui.Render(store, tracker, caps, blurTexId, sw, sh, panelOpen);
     }
     ImGui::Render();
 
-    // Wait for our previous overlay command list before resetting allocator
     WaitForGpu();
     if (FAILED(frame.allocator->Reset())) return;
     if (FAILED(m_cmdList->Reset(frame.allocator.Get(), nullptr))) return;
 
-    D3D12_RESOURCE_BARRIER barrier = {};
-    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
-    barrier.Transition.pResource = frame.backBuffer.Get();
-    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
-    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
-    m_cmdList->ResourceBarrier(1, &barrier);
+    // Step 1: Copy backBuffer + run 2-iteration H/V Gaussian blur (transitions backBuffer PRESENT -> RENDER_TARGET!)
+    if (blurTexId != 0) {
+        m_blur.RecordBlurPasses(m_device.Get(), m_srvHeap.Get(), m_cmdList.Get(), frame.backBuffer.Get(), store.profile.glass_blur);
+    } else {
+        D3D12_RESOURCE_BARRIER barrier = {};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition.pResource = frame.backBuffer.Get();
+        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
+        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        m_cmdList->ResourceBarrier(1, &barrier);
+    }
 
+    // Step 2: Render unified frosted-glass OverlayUI onto backBuffer (reads blurTexId from m_srvHeap slot 3!)
+    D3D12_VIEWPORT fullVp = { 0.0f, 0.0f, sw, sh, 0.0f, 1.0f };
+    D3D12_RECT fullSc = { 0, 0, static_cast<LONG>(w), static_cast<LONG>(h) };
+    m_cmdList->RSSetViewports(1, &fullVp);
+    m_cmdList->RSSetScissorRects(1, &fullSc);
     m_cmdList->OMSetRenderTargets(1, &frame.rtvHandle, FALSE, nullptr);
     ID3D12DescriptorHeap* heaps[1] = { m_srvHeap.Get() };
     m_cmdList->SetDescriptorHeaps(1, heaps);
 
     ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), m_cmdList.Get());
 
-    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
-    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
-    m_cmdList->ResourceBarrier(1, &barrier);
+    // Step 3: Transition backBuffer RENDER_TARGET -> PRESENT
+    D3D12_RESOURCE_BARRIER endBarrier = {};
+    endBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    endBarrier.Transition.pResource = frame.backBuffer.Get();
+    endBarrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    endBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    endBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
+    m_cmdList->ResourceBarrier(1, &endBarrier);
 
     if (SUCCEEDED(m_cmdList->Close())) {
         ID3D12CommandList* lists[1] = { m_cmdList.Get() };
@@ -185,6 +209,7 @@ void Dx12OverlayBackend::RenderFrame(
 void Dx12OverlayBackend::Shutdown() {
     if (!m_inited) return;
     WaitForGpu();
+    m_blur.Shutdown();
     ImGui_ImplDX12_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();

@@ -30,7 +30,7 @@ struct OverlayProfileData {
     bool hide_green_text = true;
     bool auto_load_on_start = true;
     std::string toggle_hotkey = "Insert";
-    float glass_opacity = 0.74f;
+    float glass_opacity = 0.48f;
     float glass_blur = 26.0f;
     bool master_rules_enabled = true;
     bool stereo_enabled = false;

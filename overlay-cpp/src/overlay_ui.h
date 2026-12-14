@@ -1,7 +1,8 @@
 #pragma once
 #include <windows.h>
-#include <d3d11.h>
+#include <cstdint>
 #include <string>
+#include "backend_types.h"
 #include "profile_store.h"
 #include "shader_tracker.h"
 
@@ -16,12 +17,15 @@ enum class VecIcon {
     Reload
 };
 
+// Pure Visual Layer: 100% decoupled from DX11 / DX12 APIs.
+// Renders the unified frosted-glass console using opaque blurTexId (ImTextureID) + BackendCaps.
 class OverlayUI {
 public:
     void Render(
         ProfileStore& store,
         ShaderTracker& tracker,
-        ID3D11ShaderResourceView* blurSrv,
+        const BackendCaps& caps,
+        uint64_t blurTexId,
         float screenW,
         float screenH,
         bool& isOpen);

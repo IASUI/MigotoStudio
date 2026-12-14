@@ -63,7 +63,7 @@ void ProfileStore::Load() {
         profile.hide_green_text = j.value("hide_green_text", true);
         profile.auto_load_on_start = j.value("auto_load_on_start", true);
         profile.toggle_hotkey = j.value("toggle_hotkey", std::string("Insert"));
-        profile.glass_opacity = j.value("glass_opacity", 0.74f);
+        profile.glass_opacity = j.value("glass_opacity", 0.48f);
         profile.glass_blur = j.value("glass_blur", 26.0f);
         profile.master_rules_enabled = j.value("master_rules_enabled", true);
         profile.stereo_enabled = j.value("stereo_enabled", false);
