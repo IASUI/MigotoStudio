@@ -148,10 +148,13 @@ jobs:
         run: |
           $tag = "${{ github.ref_name }}"
           $isPre = "${{ steps.ver.outputs.prerelease }}" -eq "true"
+          $preBanner = if ($isPre) {
+            "> [!WARNING]`n> **预发布测试版 / Pre-release Beta**：本版本用于抢鲜体验与问题反馈，正式版发布后将自动清理。 / This is a pre-release build for early testing and will be automatically superseded by the stable release.`n`n"
+          } else { "" }
           $notes = @"
           ## MigotoStudio $tag
 
-          ### 中文更新说明
+          $preBanner### 中文更新说明
           - **智能双引擎自动适配**：自动解析 PE 架构与图形接口，虚幻引擎自动穿透定位 ``Binaries\Win64\*-Win64-Shipping.exe``；DX11 自动配置 **3Dmigoto + 毛玻璃面板**，UE5 / DX12 / Vulkan 自动配置 **ReShade Full Add-on + ShaderToggler**。
           - **游戏内半透明毛玻璃控制台（零原版绿字）**：实时高斯模糊毛玻璃侧栏，按 ``Insert`` 呼出，支持 PS/VS/IB 排查、一键永久隐藏并保存、Mods 开关、立体 3D 调节，**下次进游戏自动载入**。
           - **独立配置/缓存目录与无损迁移**：标准版默认走 ``%APPDATA%`` / ``%LOCALAPPDATA%``，绿色版自带 ``.portable`` 标记；设置页支持分别更改并无损迁移「配置目录」与「缓存目录」，免重启生效。

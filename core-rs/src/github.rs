@@ -233,12 +233,12 @@ pub fn check_app_update(
                     if draft {
                         continue;
                     }
-                    // Strict channel filter: Stable channel NEVER considers prereleases
-                    if !include_beta && pre {
-                        continue;
-                    }
                     let tag = rel["tag_name"].as_str().unwrap_or("").trim();
                     if tag.is_empty() {
+                        continue;
+                    }
+                    // Strict channel filter: Stable channel NEVER considers prereleases or hyphenated tags
+                    if !include_beta && (pre || tag.contains('-')) {
                         continue;
                     }
                     if best_rel.is_none() || is_version_newer(tag, &best_tag) {
@@ -331,7 +331,7 @@ pub fn check_app_update(
     let final_url = resp.url().to_string();
     if let Some((_, tag_part)) = final_url.split_once("/releases/tag/") {
         let tag = tag_part.split(['?', '#']).next().unwrap_or("").trim().to_string();
-        if !tag.is_empty() {
+        if !tag.is_empty() && !tag.contains('-') {
             let dl_url = format!(
                 "https://github.com/{}/{}/releases/download/{}/{}",
                 owner, repo, tag, zip_name

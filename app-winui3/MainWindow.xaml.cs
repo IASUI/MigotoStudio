@@ -987,9 +987,18 @@ public sealed partial class MainWindow : Window
             AppUpdateBar.IsOpen = false;
             if (!silentIfLatest)
             {
-                AppUpdateStatusText.Text = !string.IsNullOrWhiteSpace(d.ReleaseNotes) && d.ReleaseNotes.Contains("暂无")
-                    ? d.ReleaseNotes
-                    : $"[{chLabel}] 当前已是最新版本 v{CurrentVersion}。";
+                if (!string.IsNullOrWhiteSpace(d.ReleaseNotes) && d.ReleaseNotes.Contains("暂无"))
+                {
+                    AppUpdateStatusText.Text = d.ReleaseNotes;
+                }
+                else if (channel.Equals("Beta", StringComparison.OrdinalIgnoreCase) && !d.IsPrerelease && !string.IsNullOrWhiteSpace(d.LatestVersion))
+                {
+                    AppUpdateStatusText.Text = $"[{chLabel}] 当前暂无更新的 Beta 预发布，远端最新正式版为 {d.LatestVersion}。";
+                }
+                else
+                {
+                    AppUpdateStatusText.Text = $"[{chLabel}] 当前已是最新版本 v{CurrentVersion}。";
+                }
             }
         }
     }
