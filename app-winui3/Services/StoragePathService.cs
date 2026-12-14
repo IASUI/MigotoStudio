@@ -6,12 +6,16 @@ namespace MigotoStudio;
 
 internal sealed class StoragePointerConfig
 {
+    public string? DataDir { get; set; }
+    public string? CacheDir { get; set; }
+    // Backward compatibility with legacy storage.json
     public string? DataRoot { get; set; }
 }
 
 internal sealed record ResolvedStoragePaths(
     bool IsPortable,
-    string? CustomDataRoot,
+    string? CustomDataDir,
+    string? CustomCacheDir,
     string PointerPath,
     string DataDir,
     string CacheDir
@@ -27,7 +31,6 @@ internal static class StoragePathService
         bool hasUninstaller = File.Exists(Path.Combine(installRoot, "unins000.exe"));
         if (hasUninstaller)
         {
-            // Setup 安装版始终保持标准模式，自动清理任何误带入的 .portable 标记
             var strayPortable = Path.Combine(installRoot, ".portable");
             if (File.Exists(strayPortable))
             {
@@ -53,24 +56,21 @@ internal static class StoragePathService
         return Path.Combine(roaming, "storage.json");
     }
 
-    public static string? LoadCustomDataRoot(string pointerPath)
+    public static StoragePointerConfig LoadPointer(string pointerPath)
     {
         try
         {
             if (File.Exists(pointerPath))
             {
                 var json = File.ReadAllText(pointerPath);
-                var cfg = JsonSerializer.Deserialize<StoragePointerConfig>(json);
-                var root = cfg?.DataRoot?.Trim();
-                if (!string.IsNullOrWhiteSpace(root))
-                    return root;
+                return JsonSerializer.Deserialize<StoragePointerConfig>(json) ?? new StoragePointerConfig();
             }
         }
         catch { }
-        return null;
+        return new StoragePointerConfig();
     }
 
-    public static void SaveCustomDataRoot(string pointerPath, string? dataRoot)
+    public static void SavePointer(string pointerPath, string? customDataDir, string? customCacheDir)
     {
         var dir = Path.GetDirectoryName(pointerPath);
         if (!string.IsNullOrEmpty(dir))
@@ -78,56 +78,70 @@ internal static class StoragePathService
 
         var cfg = new StoragePointerConfig
         {
-            DataRoot = string.IsNullOrWhiteSpace(dataRoot) ? null : dataRoot.Trim()
+            DataDir = string.IsNullOrWhiteSpace(customDataDir) ? null : customDataDir.Trim(),
+            CacheDir = string.IsNullOrWhiteSpace(customCacheDir) ? null : customCacheDir.Trim(),
+            DataRoot = null
         };
         File.WriteAllText(pointerPath, JsonSerializer.Serialize(cfg, JsonOpts));
+    }
+
+    public static (string DefaultDataDir, string DefaultCacheDir) GetDefaultPaths(string installRoot, bool isPortable)
+    {
+        if (isPortable)
+        {
+            return (Path.Combine(installRoot, "data"), Path.Combine(installRoot, "cache"));
+        }
+        var dataDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            AppFolderName);
+        var cacheDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            AppFolderName,
+            "Cache");
+        return (dataDir, cacheDir);
     }
 
     public static ResolvedStoragePaths ResolvePaths(string installRoot, bool autoMigrateLegacy = true)
     {
         bool isPortable = IsPortableMode(installRoot);
         string pointerPath = GetPointerFilePath(installRoot, isPortable);
-        string? customRoot = LoadCustomDataRoot(pointerPath);
+        var ptr = LoadPointer(pointerPath);
 
-        string dataDir;
-        string cacheDir;
+        string? customData = string.IsNullOrWhiteSpace(ptr.DataDir) ? null : ptr.DataDir.Trim();
+        string? customCache = string.IsNullOrWhiteSpace(ptr.CacheDir) ? null : ptr.CacheDir.Trim();
 
-        if (!string.IsNullOrWhiteSpace(customRoot))
+        // Backward compatibility: expand legacy DataRoot if separate fields are empty
+        if (customData is null && customCache is null && !string.IsNullOrWhiteSpace(ptr.DataRoot))
         {
-            var trimmed = customRoot.TrimEnd('\\', '/');
+            var trimmed = ptr.DataRoot.Trim().TrimEnd('\\', '/');
             if (string.Equals(Path.GetFileName(trimmed), "data", StringComparison.OrdinalIgnoreCase))
             {
-                dataDir = trimmed;
+                customData = trimmed;
                 var parent = Directory.GetParent(trimmed)?.FullName ?? trimmed;
-                cacheDir = Path.Combine(parent, "cache");
+                customCache = Path.Combine(parent, "cache");
             }
             else
             {
-                dataDir = Path.Combine(trimmed, "data");
-                cacheDir = Path.Combine(trimmed, "cache");
+                customData = Path.Combine(trimmed, "data");
+                customCache = Path.Combine(trimmed, "cache");
             }
         }
-        else if (isPortable)
-        {
-            dataDir = Path.Combine(installRoot, "data");
-            cacheDir = Path.Combine(installRoot, "cache");
-        }
-        else
-        {
-            dataDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                AppFolderName);
-            cacheDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                AppFolderName,
-                "Cache");
 
-            if (autoMigrateLegacy)
+        var (defData, defCache) = GetDefaultPaths(installRoot, isPortable);
+        string dataDir = customData ?? defData;
+        string cacheDir = customCache ?? defCache;
+
+        if (!isPortable && autoMigrateLegacy)
+        {
+            if (customData is null)
             {
                 var legacyData = Path.Combine(installRoot, "data");
-                var legacyCache = Path.Combine(installRoot, "cache");
                 if (Directory.Exists(legacyData))
-                    CopyDirectoryFiles(legacyData, dataDir, preserveTargetExisting: true);
+                    CopyDirectoryFiles(legacyData, dataDir, preserveTargetExisting: true, skipFileName: "storage.json");
+            }
+            if (customCache is null)
+            {
+                var legacyCache = Path.Combine(installRoot, "cache");
                 if (Directory.Exists(legacyCache))
                     CopyDirectoryFiles(legacyCache, cacheDir, preserveTargetExisting: true);
             }
@@ -135,30 +149,22 @@ internal static class StoragePathService
 
         Directory.CreateDirectory(dataDir);
         Directory.CreateDirectory(cacheDir);
-        return new ResolvedStoragePaths(isPortable, customRoot, pointerPath, dataDir, cacheDir);
+        return new ResolvedStoragePaths(isPortable, customData, customCache, pointerPath, dataDir, cacheDir);
     }
 
-    public static void MigrateStorage(
-        string oldDataDir,
-        string oldCacheDir,
-        string newDataDir,
-        string newCacheDir,
+    public static void MigrateDirectory(
+        string oldDir,
+        string newDir,
         bool preserveTargetExisting,
-        bool keepSourceFiles)
+        bool keepSourceFiles,
+        string? skipFileName = null)
     {
-        if (!PathsEqual(oldDataDir, newDataDir) && Directory.Exists(oldDataDir))
-        {
-            CopyDirectoryFiles(oldDataDir, newDataDir, preserveTargetExisting, skipFileName: "storage.json");
-            if (!keepSourceFiles)
-                CleanDirectoryExcept(oldDataDir, skipFileName: "storage.json");
-        }
+        if (PathsEqual(oldDir, newDir) || !Directory.Exists(oldDir))
+            return;
 
-        if (!PathsEqual(oldCacheDir, newCacheDir) && Directory.Exists(oldCacheDir))
-        {
-            CopyDirectoryFiles(oldCacheDir, newCacheDir, preserveTargetExisting);
-            if (!keepSourceFiles)
-                CleanDirectoryExcept(oldCacheDir);
-        }
+        CopyDirectoryFiles(oldDir, newDir, preserveTargetExisting, skipFileName);
+        if (!keepSourceFiles)
+            CleanDirectoryExcept(oldDir, skipFileName);
     }
 
     private static bool PathsEqual(string a, string b)

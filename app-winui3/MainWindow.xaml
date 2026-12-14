@@ -652,34 +652,60 @@
                                 </Grid>
                             </Border>
 
-                            <!-- 数据与缓存存储目录（双模式 + 自定义目录与无损迁移） -->
+                            <!-- 独立卡片 1：配置目录 -->
                             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="16,13">
-                                <StackPanel Spacing="10">
-                                    <Grid ColumnSpacing="14">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <Border Width="36" Height="36" CornerRadius="8" Background="#2410B981" VerticalAlignment="Center">
-                                            <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xEDA2;" FontSize="16" Foreground="#34D399" />
-                                        </Border>
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                                <TextBlock Text="数据与缓存存储目录" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                                <Border Background="#243B82F6" CornerRadius="10" Padding="8,1" VerticalAlignment="Center">
-                                                    <TextBlock x:Name="StorageModeBadgeText" Text="标准安装模式" FontSize="11" FontWeight="SemiBold" Foreground="#60A5FA" />
-                                                </Border>
-                                            </StackPanel>
-                                            <TextBlock x:Name="StoragePathSummaryText" Text="正在读取当前存储目录..." FontSize="12" Opacity="0.68" TextWrapping="Wrap" />
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="36" Height="36" CornerRadius="8" Background="#2410B981" VerticalAlignment="Center">
+                                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE713;" FontSize="16" Foreground="#34D399" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock Text="配置目录" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            <Border Background="#2410B981" CornerRadius="10" Padding="8,1" VerticalAlignment="Center">
+                                                <TextBlock x:Name="DataDirModeBadge" Text="标准默认" FontSize="11" FontWeight="SemiBold" Foreground="#34D399" />
+                                            </Border>
                                         </StackPanel>
-                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                            <Button Content="更改目录并迁移" Style="{ThemeResource AccentButtonStyle}" Padding="11,5" FontSize="12" Click="ChangeDataDir_Click" />
-                                            <Button x:Name="ResetDataDirBtn" Content="恢复默认" Padding="10,5" FontSize="12" Click="ResetDataDir_Click" />
-                                            <Button Content="打开" Padding="10,5" FontSize="12" Click="OpenDataDir_Click" />
+                                        <TextBlock x:Name="DataDirPathText" Text="正在读取..." FontSize="12" Opacity="0.68" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Button Content="更改并迁移" Style="{ThemeResource AccentButtonStyle}" Padding="11,5" FontSize="12" Click="ChangeDataDir_Click" />
+                                        <Button x:Name="ResetDataDirBtn" Content="恢复默认" Padding="10,5" FontSize="12" Click="ResetDataDir_Click" />
+                                        <Button Content="打开" Padding="10,5" FontSize="12" Click="OpenDataDir_Click" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- 独立卡片 2：缓存目录 -->
+                            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="16,13">
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="36" Height="36" CornerRadius="8" Background="#243B82F6" VerticalAlignment="Center">
+                                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xEDA2;" FontSize="16" Foreground="#60A5FA" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock Text="缓存目录" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            <Border Background="#243B82F6" CornerRadius="10" Padding="8,1" VerticalAlignment="Center">
+                                                <TextBlock x:Name="CacheDirModeBadge" Text="标准默认" FontSize="11" FontWeight="SemiBold" Foreground="#60A5FA" />
+                                            </Border>
                                         </StackPanel>
-                                    </Grid>
-                                </StackPanel>
+                                        <TextBlock x:Name="CacheDirPathText" Text="正在读取..." FontSize="12" Opacity="0.68" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Button Content="更改并迁移" Style="{ThemeResource AccentButtonStyle}" Padding="11,5" FontSize="12" Click="ChangeCacheDir_Click" />
+                                        <Button x:Name="ResetCacheDirBtn" Content="恢复默认" Padding="10,5" FontSize="12" Click="ResetCacheDir_Click" />
+                                        <Button Content="打开" Padding="10,5" FontSize="12" Click="OpenCacheDirRoot_Click" />
+                                    </StackPanel>
+                                </Grid>
                             </Border>
                         </StackPanel>
 

@@ -816,20 +816,21 @@ public sealed partial class MainWindow : Window
 
     private void UpdateStorageSettingsUi()
     {
-        if (StorageModeBadgeText is null || StoragePathSummaryText is null) return;
-        bool hasCustom = !string.IsNullOrWhiteSpace(_storagePaths.CustomDataRoot);
-        StorageModeBadgeText.Text = hasCustom
-            ? "自定义目录"
-            : (_storagePaths.IsPortable ? "便携模式 (.portable)" : "标准安装模式");
-        StoragePathSummaryText.Text = $"配置：{_dataDir}\n缓存：{_cacheDir}";
-        if (ResetDataDirBtn is not null) ResetDataDirBtn.IsEnabled = hasCustom;
+        if (DataDirPathText is null || CacheDirPathText is null) return;
+        bool hasCustomData = !string.IsNullOrWhiteSpace(_storagePaths.CustomDataDir);
+        bool hasCustomCache = !string.IsNullOrWhiteSpace(_storagePaths.CustomCacheDir);
+        var defaultTag = _storagePaths.IsPortable ? "便携默认" : "标准默认";
+
+        if (DataDirModeBadge is not null) DataDirModeBadge.Text = hasCustomData ? "自定义目录" : defaultTag;
+        if (CacheDirModeBadge is not null) CacheDirModeBadge.Text = hasCustomCache ? "自定义目录" : defaultTag;
+        DataDirPathText.Text = _dataDir;
+        CacheDirPathText.Text = _cacheDir;
+        if (ResetDataDirBtn is not null) ResetDataDirBtn.IsEnabled = hasCustomData;
+        if (ResetCacheDirBtn is not null) ResetCacheDirBtn.IsEnabled = hasCustomCache;
+
         if (CachePageSubtitleText is not null)
         {
-            CachePageSubtitleText.Text = hasCustom
-                ? $"当前使用自定义存储目录：{_storagePaths.CustomDataRoot}（可在「设置与关于」中随时更改）"
-                : (_storagePaths.IsPortable
-                    ? "当前为便携模式：配置与缓存均保存在程序目录内（.\\data 与 .\\cache）"
-                    : "当前为标准安装模式：配置存 %APPDATA%\\MigotoStudio，缓存存 %LOCALAPPDATA%\\MigotoStudio\\Cache（可在设置页自定义并迁移）");
+            CachePageSubtitleText.Text = $"配置目录：{_dataDir}  ·  缓存目录：{_cacheDir}（可在「设置与关于」中分别自定义并迁移）";
         }
     }
 
@@ -840,21 +841,43 @@ public sealed partial class MainWindow : Window
         InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
         var folder = await picker.PickSingleFolderAsync();
         if (folder is null) return;
-        await PromptAndMigrateStorageAsync(folder.Path, isResetToDefault: false);
+        await PromptAndMigrateSingleDirAsync(isCacheDir: false, newCustomPath: folder.Path);
     }
 
     private async void ResetDataDir_Click(object sender, RoutedEventArgs e)
     {
-        await PromptAndMigrateStorageAsync(null, isResetToDefault: true);
+        await PromptAndMigrateSingleDirAsync(isCacheDir: false, newCustomPath: null);
     }
 
     private void OpenDataDir_Click(object sender, RoutedEventArgs e) => OpenInExplorer(_dataDir);
 
-    private async Task PromptAndMigrateStorageAsync(string? newCustomRoot, bool isResetToDefault)
+    private async void ChangeCacheDir_Click(object sender, RoutedEventArgs e)
     {
+        var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.ComputerFolder };
+        picker.FileTypeFilter.Add("*");
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder is null) return;
+        await PromptAndMigrateSingleDirAsync(isCacheDir: true, newCustomPath: folder.Path);
+    }
+
+    private async void ResetCacheDir_Click(object sender, RoutedEventArgs e)
+    {
+        await PromptAndMigrateSingleDirAsync(isCacheDir: true, newCustomPath: null);
+    }
+
+    private void OpenCacheDirRoot_Click(object sender, RoutedEventArgs e) => OpenInExplorer(_cacheDir);
+
+    private async Task PromptAndMigrateSingleDirAsync(bool isCacheDir, string? newCustomPath)
+    {
+        bool isReset = string.IsNullOrWhiteSpace(newCustomPath);
+        string kindName = isCacheDir ? "缓存目录" : "配置目录";
+        var (defData, defCache) = StoragePathService.GetDefaultPaths(_installRoot, _storagePaths.IsPortable);
+        string targetPath = isReset ? (isCacheDir ? defCache : defData) : newCustomPath!.Trim();
+
         var preserveCheck = new CheckBox
         {
-            Content = "迁入保留：目标目录已有配置/缓存时直接保留（仅补齐缺失文件）",
+            Content = "迁入保留：目标目录已有文件时直接保留（仅补齐缺失文件）",
             IsChecked = true
         };
         var keepSrcCheck = new CheckBox
@@ -862,14 +885,11 @@ public sealed partial class MainWindow : Window
             Content = "保留原目录中的旧文件（仅复制，不删除原目录文件）",
             IsChecked = true
         };
-        var targetLabel = isResetToDefault
-            ? (_storagePaths.IsPortable ? Path.Combine(_installRoot, "data / cache") : "%APPDATA% / %LOCALAPPDATA%\\MigotoStudio")
-            : newCustomRoot!;
 
         var panel = new StackPanel { Spacing = 10 };
         panel.Children.Add(new TextBlock
         {
-            Text = $"即将把配置与缓存存储目录切换至：\n{targetLabel}",
+            Text = $"即将把「{kindName}」切换至：\n{targetPath}",
             TextWrapping = TextWrapping.Wrap,
             FontSize = 13
         });
@@ -878,7 +898,7 @@ public sealed partial class MainWindow : Window
 
         var dlg = new ContentDialog
         {
-            Title = isResetToDefault ? "恢复默认存储目录并迁移" : "更改数据与缓存目录并迁移",
+            Title = isReset ? $"恢复默认{kindName}并迁移" : $"更改{kindName}并迁移",
             Content = panel,
             PrimaryButtonText = "立即迁移并生效",
             CloseButtonText = "取消",
@@ -887,40 +907,46 @@ public sealed partial class MainWindow : Window
         };
         if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
 
-        var oldData = _dataDir;
-        var oldCache = _cacheDir;
+        string oldDir = isCacheDir ? _cacheDir : _dataDir;
         bool preserveExisting = preserveCheck.IsChecked == true;
         bool keepSource = keepSrcCheck.IsChecked == true;
 
         try
         {
-            // Persist current in-memory state before migrating
-            _store.SaveSettings(_settings);
-            _store.SaveGamesHistory(_gamesHistory);
+            if (!isCacheDir)
+            {
+                _store.SaveSettings(_settings);
+                _store.SaveGamesHistory(_gamesHistory);
+            }
 
-            StoragePathService.SaveCustomDataRoot(_storagePaths.PointerPath, newCustomRoot);
+            string? nextCustomData = isCacheDir ? _storagePaths.CustomDataDir : (isReset ? null : targetPath);
+            string? nextCustomCache = isCacheDir ? (isReset ? null : targetPath) : _storagePaths.CustomCacheDir;
+
+            StoragePathService.SavePointer(_storagePaths.PointerPath, nextCustomData, nextCustomCache);
             var nextPaths = StoragePathService.ResolvePaths(_installRoot, autoMigrateLegacy: false);
+            string newDir = isCacheDir ? nextPaths.CacheDir : nextPaths.DataDir;
 
-            await Task.Run(() => StoragePathService.MigrateStorage(
-                oldData, oldCache, nextPaths.DataDir, nextPaths.CacheDir,
-                preserveExisting, keepSource));
+            await Task.Run(() => StoragePathService.MigrateDirectory(
+                oldDir, newDir, preserveExisting, keepSource,
+                skipFileName: isCacheDir ? null : "storage.json"));
 
             ApplyResolvedStoragePaths(autoMigrateLegacy: false);
-            _isInitializing = true;
-            LoadLocalState();
-            _isInitializing = false;
-            ApplyThemeFromSettings();
-            RenderGamesHistory();
+            if (!isCacheDir)
+            {
+                _isInitializing = true;
+                LoadLocalState();
+                _isInitializing = false;
+                ApplyThemeFromSettings();
+                RenderGamesHistory();
+            }
             await RefreshCacheInfoAsync();
 
-            AppendLog($"存储目录已切换并迁移至：配置={_dataDir}，缓存={_cacheDir}");
-            SetUserStatus("success", "存储目录迁移完成", "已免重启立即生效",
-                $"✓ 新配置目录：{_dataDir}",
-                $"✓ 新缓存目录：{_cacheDir}");
+            AppendLog($"{kindName}已切换并迁移至：{newDir}");
+            SetUserStatus("success", $"{kindName}迁移完成", "已免重启立即生效", $"✓ 新{kindName}：{newDir}");
         }
         catch (Exception ex)
         {
-            AppendLog($"迁移存储目录失败: {ex.Message}");
+            AppendLog($"迁移{kindName}失败: {ex.Message}");
         }
     }
 
