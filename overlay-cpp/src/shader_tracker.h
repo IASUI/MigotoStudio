@@ -1,5 +1,6 @@
 #pragma once
 #include <d3d11.h>
+#include <d3d12.h>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -19,21 +20,33 @@ struct FrameStats {
     size_t ibCount = 0;
 };
 
+struct CmdListBoundState {
+    std::string ps;
+    std::string vs;
+    std::string ib;
+};
+
 class ShaderTracker {
 public:
     static uint64_t ComputeFnv1a64(const void* data, size_t len);
     static std::string FormatHash(uint64_t h);
 
+    // DX11 hooks
     void RegisterPixelShader(ID3D11PixelShader* ps, const void* bytecode, size_t len);
     void RegisterVertexShader(ID3D11VertexShader* vs, const void* bytecode, size_t len);
-
     void OnPSSetShader(ID3D11PixelShader* ps);
     void OnVSSetShader(ID3D11VertexShader* vs);
     void OnIASetIndexBuffer(ID3D11Buffer* ib, DXGI_FORMAT fmt);
-
     bool ShouldSkipCurrentDraw();
-    void OnEndFrame(float deltaSec);
 
+    // DX12 hooks (multi-threaded command list safe)
+    void RegisterDx12Pso(ID3D12PipelineState* pso, const void* psBytecode, size_t psLen, const void* vsBytecode, size_t vsLen);
+    void OnDx12SetPipelineState(ID3D12GraphicsCommandList* cmdList, ID3D12PipelineState* pso);
+    void OnDx12IASetIndexBuffer(ID3D12GraphicsCommandList* cmdList, const D3D12_INDEX_BUFFER_VIEW* view);
+    bool ShouldSkipDx12Draw(ID3D12GraphicsCommandList* cmdList);
+    void OnDx12CommandListReset(ID3D12GraphicsCommandList* cmdList);
+
+    void OnEndFrame(float deltaSec);
     void SyncSavedRules(const OverlayProfileData& profile);
 
     // Hunting controls
@@ -54,13 +67,17 @@ public:
     // Extra real-time render switches
     bool wireframeMode = false;
     bool showMiniFpsHud = false;
-    bool skipAllBlendedDraws = false;
+    bool isDx12Backend = false;
 
 private:
+    bool EvalSkipLocked(const std::string& ps, const std::string& vs, const std::string& ib);
+
     mutable std::mutex m_mutex;
 
     std::unordered_map<const void*, std::string> m_psHashes;
     std::unordered_map<const void*, std::string> m_vsHashes;
+    std::unordered_map<const void*, std::pair<std::string, std::string>> m_dx12PsoHashes; // pso -> (psHash, vsHash)
+    std::unordered_map<const void*, CmdListBoundState> m_dx12CmdStates;
 
     std::string m_boundPs;
     std::string m_boundVs;

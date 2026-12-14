@@ -225,9 +225,10 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <ComboBox x:Name="BackendModeBox" Grid.Column="0" Header="注入方案" SelectedIndex="0" HorizontalAlignment="Stretch">
-                                            <x:String>自动推荐（智能双引擎）</x:String>
+                                            <x:String>自动推荐（智能全引擎）</x:String>
                                             <x:String>3Dmigoto + 毛玻璃面板 (DX11)</x:String>
-                                            <x:String>ReShade + ShaderToggler (DX12/UE5)</x:String>
+                                            <x:String>原生 DX12 毛玻璃面板 (UE5/DX12)</x:String>
+                                            <x:String>ReShade + ShaderToggler (备选)</x:String>
                                         </ComboBox>
                                         <ComboBox x:Name="HotkeyBox" Grid.Column="1" Header="面板呼出快捷键" SelectedIndex="0" HorizontalAlignment="Stretch">
                                             <x:String>Insert</x:String>

@@ -203,10 +203,12 @@ pub fn detect_game(raw_input: &str) -> Result<GameInfo> {
     let d3dx_ini = target_dir.join("d3dx.ini");
     let d3d11_dll = target_dir.join("d3d11.dll");
     let has_3dmigoto = d3dx_ini.exists() && d3d11_dll.exists();
-    let has_overlay = target_dir.join("MigotoStudioOverlay.dll").exists()
+    let has_dxgi_overlay = target_dir.join(".migotostudio_dxgi").exists() && target_dir.join("dxgi.dll").exists();
+    let has_overlay = has_dxgi_overlay
+        || target_dir.join("MigotoStudioOverlay.dll").exists()
         || target_dir.join("MigotoStudioOverlay_x64.dll").exists()
         || target_dir.join("MigotoStudioOverlay_x86.dll").exists();
-    let has_reshade = target_dir.join("ReShade.ini").exists() || target_dir.join("dxgi.dll").exists();
+    let has_reshade = target_dir.join("ReShade.ini").exists() || (target_dir.join("dxgi.dll").exists() && !has_dxgi_overlay);
     let has_shader_toggler = target_dir.join("ShaderToggler.addon64").exists()
         || target_dir.join("ShaderToggler.addon32").exists()
         || target_dir.join("ShaderToggler.addon").exists();
@@ -218,16 +220,16 @@ pub fn detect_game(raw_input: &str) -> Result<GameInfo> {
         None
     };
 
-    // Smart dual-backend recommendation
-    let (recommended_backend, recommendation_reason) = if graphics_api == "DX12" || graphics_api == "Vulkan" {
+    // Smart multi-backend recommendation
+    let (recommended_backend, recommendation_reason) = if graphics_api == "Vulkan" {
         (
             "shadertoggler".to_string(),
-            format!("检测到 {} 图形接口（3Dmigoto 仅支持 DX11），自动推荐 ReShade Full Add-on + ShaderToggler", graphics_api),
+            "检测到 Vulkan 图形接口，推荐使用 ReShade Full Add-on + ShaderToggler".to_string(),
         )
-    } else if engine == "Unreal" && graphics_api == "DX11/DX12" {
+    } else if graphics_api == "DX12" || (engine == "Unreal" && graphics_api == "DX11/DX12") {
         (
-            "shadertoggler".to_string(),
-            "虚幻引擎同时包含 DX11/DX12（现代 UE4/UE5 默认走 DX12），推荐 ShaderToggler，或勾选「-dx11 启动」改用 3Dmigoto".to_string(),
+            "dx12_overlay".to_string(),
+            "检测到 DX12 / 虚幻引擎：自动推荐原生 DX12 毛玻璃面板（dxgi.dll 零依赖，进游戏按 Insert 即可隐藏物体并去糊；也可勾选 -dx11 走 3Dmigoto）".to_string(),
         )
     } else {
         (

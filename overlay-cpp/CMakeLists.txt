@@ -44,6 +44,7 @@ add_library(MigotoStudioOverlay SHARED
   src/profile_store.cpp
   src/shader_tracker.cpp
   src/glass_blur.cpp
+  src/dx12_backend.cpp
   src/overlay_ui.cpp
   ${PROXY_DEF_FILE}
   ${minhook_SOURCE_DIR}/src/buffer.c
@@ -56,6 +57,7 @@ add_library(MigotoStudioOverlay SHARED
   ${imgui_SOURCE_DIR}/imgui_widgets.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp
+  ${imgui_SOURCE_DIR}/backends/imgui_impl_dx12.cpp
 )
 
 target_include_directories(MigotoStudioOverlay PRIVATE
@@ -78,7 +80,10 @@ endif()
 target_link_libraries(MigotoStudioOverlay PRIVATE
   nlohmann_json::nlohmann_json
   d3d11
+  d3d12
   dxgi
   d3dcompiler
   user32
+  shell32
+  ole32
 )

@@ -1,6 +1,7 @@
 #include "profile_store.h"
 
 #include <windows.h>
+#include <shlobj.h>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -12,8 +13,35 @@ using json = nlohmann::json;
 
 void ProfileStore::InitFromModuleDir(const std::wstring& gameDir) {
     m_gameDir = gameDir;
+    DetectUnrealProject();
     Load();
     RefreshMods();
+}
+
+void ProfileStore::DetectUnrealProject() {
+    m_isUnreal = false;
+    m_ueProjectName.clear();
+    if (m_gameDir.empty()) return;
+
+    std::error_code ec;
+    fs::path p(m_gameDir);
+    // Standard UE layout: <GameRoot>/<ProjectName>/Binaries/Win64/
+    if (p.has_parent_path() && p.parent_path().has_parent_path()) {
+        fs::path binariesDir = p.parent_path();
+        fs::path projDir = binariesDir.parent_path();
+        std::wstring bName = binariesDir.filename().wstring();
+        std::transform(bName.begin(), bName.end(), bName.begin(), ::towlower);
+        if (bName == L"binaries") {
+            m_isUnreal = true;
+            m_ueProjectName = projDir.filename().wstring();
+            return;
+        }
+    }
+    // Also check if Engine/ folder sits next to or above m_gameDir
+    if (fs::is_directory(p / L"Engine", ec) ||
+        (p.has_parent_path() && fs::is_directory(p.parent_path() / L"Engine", ec))) {
+        m_isUnreal = true;
+    }
 }
 
 void ProfileStore::Load() {
@@ -35,13 +63,23 @@ void ProfileStore::Load() {
         profile.hide_green_text = j.value("hide_green_text", true);
         profile.auto_load_on_start = j.value("auto_load_on_start", true);
         profile.toggle_hotkey = j.value("toggle_hotkey", std::string("Insert"));
-        profile.glass_opacity = j.value("glass_opacity", 0.56f);
+        profile.glass_opacity = j.value("glass_opacity", 0.74f);
         profile.glass_blur = j.value("glass_blur", 26.0f);
         profile.master_rules_enabled = j.value("master_rules_enabled", true);
         profile.stereo_enabled = j.value("stereo_enabled", false);
         profile.stereo_mode = j.value("stereo_mode", std::string("auto"));
         profile.separation = j.value("separation", 20.0f);
         profile.convergence = j.value("convergence", 1.0f);
+
+        if (j.contains("ue_tweaks") && j["ue_tweaks"].is_object()) {
+            const auto& u = j["ue_tweaks"];
+            profile.ue_tweaks.disable_dof = u.value("disable_dof", false);
+            profile.ue_tweaks.disable_motion_blur = u.value("disable_motion_blur", false);
+            profile.ue_tweaks.disable_vignette_ca = u.value("disable_vignette_ca", false);
+            profile.ue_tweaks.disable_film_grain = u.value("disable_film_grain", false);
+            profile.ue_tweaks.disable_bloom = u.value("disable_bloom", false);
+            profile.ue_tweaks.disable_fog = u.value("disable_fog", false);
+        }
 
         profile.hidden_rules.clear();
         if (j.contains("hidden_rules") && j["hidden_rules"].is_array()) {
@@ -97,6 +135,14 @@ void ProfileStore::SaveAndApply() {
     j["stereo_mode"] = profile.stereo_mode;
     j["separation"] = profile.separation;
     j["convergence"] = profile.convergence;
+    j["ue_tweaks"] = {
+        {"disable_dof", profile.ue_tweaks.disable_dof},
+        {"disable_motion_blur", profile.ue_tweaks.disable_motion_blur},
+        {"disable_vignette_ca", profile.ue_tweaks.disable_vignette_ca},
+        {"disable_film_grain", profile.ue_tweaks.disable_film_grain},
+        {"disable_bloom", profile.ue_tweaks.disable_bloom},
+        {"disable_fog", profile.ue_tweaks.disable_fog}
+    };
 
     json arr = json::array();
     for (const auto& r : profile.hidden_rules) {
@@ -118,6 +164,106 @@ void ProfileStore::SaveAndApply() {
 
     WriteHiddenRulesIni();
     TriggerF10Reload();
+}
+
+static void PatchEngineIniFile(const fs::path& iniPath, const UeVisualTweaks& tw) {
+    std::error_code ec;
+    if (iniPath.has_parent_path()) {
+        fs::create_directories(iniPath.parent_path(), ec);
+    }
+
+    std::string existing;
+    {
+        std::ifstream ifs(iniPath, std::ios::binary);
+        if (ifs.is_open()) {
+            std::stringstream ss;
+            ss << ifs.rdbuf();
+            existing = ss.str();
+        }
+    }
+
+    // Strip any previous MigotoStudio managed block
+    const std::string beginMarker = "; --- MigotoStudio UE Visual Tweaks Begin ---";
+    const std::string endMarker = "; --- MigotoStudio UE Visual Tweaks End ---";
+    auto posA = existing.find(beginMarker);
+    if (posA != std::string::npos) {
+        auto posB = existing.find(endMarker, posA);
+        if (posB != std::string::npos) {
+            posB += endMarker.size();
+            while (posB < existing.size() && (existing[posB] == '\r' || existing[posB] == '\n')) posB++;
+            existing.erase(posA, posB - posA);
+        }
+    }
+
+    bool anyOn = tw.disable_dof || tw.disable_motion_blur || tw.disable_vignette_ca ||
+                 tw.disable_film_grain || tw.disable_bloom || tw.disable_fog;
+    if (anyOn) {
+        if (!existing.empty() && existing.back() != '\n') existing += "\r\n";
+        existing += "\r\n" + beginMarker + "\r\n";
+        existing += "[SystemSettings]\r\n";
+        if (tw.disable_dof) existing += "r.DepthOfFieldQuality=0\r\n";
+        if (tw.disable_motion_blur) existing += "r.MotionBlurQuality=0\r\n";
+        if (tw.disable_vignette_ca) {
+            existing += "r.SceneColorFringeQuality=0\r\n";
+            existing += "r.Tonemapper.Quality=1\r\n";
+        }
+        if (tw.disable_film_grain) existing += "r.Tonemapper.GrainQuantization=0\r\n";
+        if (tw.disable_bloom) existing += "r.BloomQuality=0\r\n";
+        if (tw.disable_fog) existing += "r.Fog=0\r\n";
+        existing += endMarker + "\r\n";
+    }
+
+    std::ofstream ofs(iniPath, std::ios::binary | std::ios::trunc);
+    if (ofs.is_open()) {
+        ofs << existing;
+    }
+}
+
+bool ProfileStore::ApplyUeEngineIniTweaks(std::string& outMessage) {
+    SaveAndApply();
+    std::vector<fs::path> targets;
+    std::error_code ec;
+
+    // 1. LocalAppData\<ProjectName>\Saved\Config\{WindowsNoEditor,Windows}\Engine.ini
+    wchar_t* localAppData = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &localAppData)) && localAppData) {
+        if (!m_ueProjectName.empty()) {
+            fs::path base = fs::path(localAppData) / m_ueProjectName / L"Saved" / L"Config";
+            fs::path winNoEd = base / L"WindowsNoEditor";
+            fs::path winDir = base / L"Windows";
+            if (fs::is_directory(winNoEd, ec)) targets.push_back(winNoEd / L"Engine.ini");
+            if (fs::is_directory(winDir, ec)) targets.push_back(winDir / L"Engine.ini");
+            if (targets.empty()) {
+                targets.push_back(winNoEd / L"Engine.ini");
+                targets.push_back(winDir / L"Engine.ini");
+            }
+        }
+        CoTaskMemFree(localAppData);
+    }
+
+    // 2. Game-local <Project>\Saved\Config\...
+    fs::path p(m_gameDir);
+    if (p.has_parent_path() && p.parent_path().has_parent_path()) {
+        fs::path projDir = p.parent_path().parent_path();
+        fs::path localSaved = projDir / L"Saved" / L"Config";
+        if (fs::is_directory(localSaved / L"WindowsNoEditor", ec)) {
+            targets.push_back(localSaved / L"WindowsNoEditor" / L"Engine.ini");
+        }
+        if (fs::is_directory(localSaved / L"Windows", ec)) {
+            targets.push_back(localSaved / L"Windows" / L"Engine.ini");
+        }
+    }
+
+    if (targets.empty()) {
+        outMessage = "未定位到虚幻 Engine.ini 目录，已保存至配置文件";
+        return false;
+    }
+
+    for (const auto& t : targets) {
+        PatchEngineIniFile(t, profile.ue_tweaks);
+    }
+    outMessage = "已写入虚幻 Engine.ini（重启游戏生效）";
+    return true;
 }
 
 void ProfileStore::RefreshMods() {
@@ -166,16 +312,21 @@ bool ProfileStore::ToggleMod(size_t index) {
 
 void ProfileStore::AddHiddenRule(const std::string& kind, const std::string& hash, const std::string& name) {
     if (hash.empty()) return;
-    for (const auto& r : profile.hidden_rules) {
-        if (r.hash == hash && r.kind == kind) return;
+    for (auto& r : profile.hidden_rules) {
+        if (r.kind == kind && r.hash == hash) {
+            r.enabled = true;
+            if (!name.empty()) r.name = name;
+            SaveAndApply();
+            return;
+        }
     }
     HiddenRuleItem item;
-    item.id = std::to_string(GetTickCount64());
+    item.id = kind + "_" + hash;
     item.kind = kind;
     item.hash = hash;
-    item.name = name.empty() ? ("隐藏项 #" + std::to_string(profile.hidden_rules.size() + 1)) : name;
+    item.name = name.empty() ? ("隐藏 " + kind + " " + hash.substr(0, 8)) : name;
     item.enabled = true;
-    profile.hidden_rules.insert(profile.hidden_rules.begin(), item);
+    profile.hidden_rules.push_back(item);
     SaveAndApply();
 }
 

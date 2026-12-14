@@ -289,7 +289,10 @@ public sealed partial class MainWindow : Window
             var info = res.Data;
             _lastGameInfo = info;
             StatApiArchText.Text = $"{info.GraphicsApi} · {info.Arch}";
-            var deployedText = info.Has3DMigoto ? "3Dmigoto 已装" : (info.HasShaderToggler ? "ShaderToggler 已装" : "未部署");
+            bool isDeployed = info.Has3DMigoto || info.HasShaderToggler || info.HasOverlay;
+            var deployedText = info.Has3DMigoto
+                ? "3Dmigoto 已装"
+                : (info.HasOverlay ? "原生 DX12 面板已装" : (info.HasShaderToggler ? "ShaderToggler 已装" : "未部署"));
             StatCoreText.Text = $"{info.Engine} · {deployedText}";
             StatOverlayText.Text = info.HasOverlay ? "毛玻璃面板 · 已装" : (info.Has3DMigoto ? "静默无绿字" : "待部署");
             StatConflictText.Text = info.HasD3d11Conflict
@@ -308,12 +311,12 @@ public sealed partial class MainWindow : Window
 
             var gameName = Path.GetFileName(info.InputDir.TrimEnd('\\', '/'));
             SetUserStatus(
-                info.Has3DMigoto || info.HasShaderToggler ? "success" : "info",
+                isDeployed ? "success" : "info",
                 $"已识别 · {gameName}",
                 $"目标主程序：{info.ExeName ?? "未定位"}（{info.GraphicsApi} · {info.Arch}）",
                 $"✓ 引擎与接口：{info.Engine} · {info.GraphicsApi} ({info.Arch})",
                 $"✓ 推荐方案：{info.RecommendationReason}",
-                info.Has3DMigoto || info.HasShaderToggler
+                isDeployed
                     ? "→ 点上方「启动游戏」，进游戏按 Insert 呼出无绿字毛玻璃控制台"
                     : "→ 点击右下角蓝色「一键部署 / 更新」即可完成全自动配置"
             );
@@ -351,7 +354,8 @@ public sealed partial class MainWindow : Window
         var backend = BackendModeBox.SelectedIndex switch
         {
             1 => "3dmigoto",
-            2 => "shadertoggler",
+            2 => "dx12_overlay",
+            3 => "shadertoggler",
             _ => "auto"
         };
         return new DeployRequestDto(

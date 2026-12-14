@@ -188,6 +188,7 @@ pub fn deploy_game(req: &DeployRequest) -> Result<String> {
 
     let chosen_backend = match req.backend_mode.to_ascii_lowercase().as_str() {
         "3dmigoto" => "3dmigoto".to_string(),
+        "dx12_overlay" => "dx12_overlay".to_string(),
         "shadertoggler" => "shadertoggler".to_string(),
         _ => {
             if req.force_dx11_unreal && info.engine == "Unreal" {
@@ -197,6 +198,42 @@ pub fn deploy_game(req: &DeployRequest) -> Result<String> {
             }
         }
     };
+
+    if chosen_backend == "dx12_overlay" {
+        // Universal Native DX12 (and DX11) Frosted-Glass Overlay via dxgi.dll proxy
+        let src_name = if is_x86 {
+            "MigotoStudioOverlay_x86.dll"
+        } else {
+            "MigotoStudioOverlay_x64.dll"
+        };
+        let src = native_dir.join(src_name);
+        if !src.exists() {
+            bail!("未找到内置毛玻璃面板模块: {}", src.display());
+        }
+
+        let dxgi_dst = target_dir.join("dxgi.dll");
+        let marker = target_dir.join(".migotostudio_dxgi");
+        let dxgi_backup = target_dir.join("dxgi_orig_proxy.dll");
+        if dxgi_dst.exists() && !marker.exists() && !dxgi_backup.exists() {
+            fs::rename(&dxgi_dst, &dxgi_backup)?;
+        }
+
+        fs::copy(&src, &dxgi_dst).with_context(|| format!("部署原生 DX12 面板失败: {}", dxgi_dst.display()))?;
+        fs::write(&marker, "MigotoStudio DXGI Overlay\r\n")?;
+
+        let existing_prof = load_overlay_profile(&target_dir);
+        let prof = build_profile_from_request(req, &existing_prof);
+        save_overlay_profile(&target_dir, &prof)?;
+
+        return Ok(format!(
+            "已为 {} ({} · {}) 部署原生 DX12 毛玻璃控制台（dxgi.dll，目标目录：{}）。\n无需安装 ReShade，进游戏按 {} 即可呼出面板（支持 PSO/Shader 隐藏保存与虚幻画质去糊优化）。",
+            info.engine,
+            info.graphics_api,
+            info.arch,
+            target_dir.display(),
+            prof.toggle_hotkey
+        ));
+    }
 
     if chosen_backend == "shadertoggler" {
         // Deploy ShaderToggler addon from official ZIP + pre-configured ShaderToggler.ini (DX12 / Vulkan / UE5)
@@ -390,6 +427,17 @@ pub fn uninstall_game(req: &UninstallRequest) -> Result<String> {
         let p = target_dir.join(f);
         if p.exists() {
             let _ = fs::remove_file(p);
+        }
+    }
+
+    // Remove DX12 dxgi.dll overlay only if it was deployed by MigotoStudio
+    let dxgi_marker = target_dir.join(".migotostudio_dxgi");
+    if dxgi_marker.exists() {
+        let _ = fs::remove_file(target_dir.join("dxgi.dll"));
+        let _ = fs::remove_file(&dxgi_marker);
+        let dxgi_backup = target_dir.join("dxgi_orig_proxy.dll");
+        if dxgi_backup.exists() {
+            let _ = fs::rename(&dxgi_backup, target_dir.join("dxgi.dll"));
         }
     }
 

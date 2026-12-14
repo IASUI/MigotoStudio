@@ -42,7 +42,6 @@ void ShaderTracker::OnPSSetShader(ID3D11PixelShader* ps) {
     if (it != m_psHashes.end()) {
         m_boundPs = it->second;
     } else {
-        // Fallback hash if shader was created before hook attached
         char buf[20];
         std::snprintf(buf, sizeof(buf), "ps_%08x", static_cast<unsigned int>(reinterpret_cast<uintptr_t>(ps) & 0xFFFFFFFFu));
         m_boundPs = buf;
@@ -82,26 +81,95 @@ void ShaderTracker::OnIASetIndexBuffer(ID3D11Buffer* ib, DXGI_FORMAT fmt) {
     m_curFrameIbSet.insert(m_boundIb);
 }
 
-bool ShaderTracker::ShouldSkipCurrentDraw() {
+void ShaderTracker::RegisterDx12Pso(
+    ID3D12PipelineState* pso,
+    const void* psBytecode, size_t psLen,
+    const void* vsBytecode, size_t vsLen) {
+    if (!pso) return;
+    std::string psH = (psBytecode && psLen > 0) ? FormatHash(ComputeFnv1a64(psBytecode, psLen)) : "";
+    std::string vsH = (vsBytecode && vsLen > 0) ? FormatHash(ComputeFnv1a64(vsBytecode, vsLen)) : "";
     std::lock_guard<std::mutex> lk(m_mutex);
+    m_dx12PsoHashes[pso] = { std::move(psH), std::move(vsH) };
+}
+
+void ShaderTracker::OnDx12SetPipelineState(ID3D12GraphicsCommandList* cmdList, ID3D12PipelineState* pso) {
+    if (!cmdList) return;
+    std::lock_guard<std::mutex> lk(m_mutex);
+    auto& st = m_dx12CmdStates[cmdList];
+    if (!pso) {
+        st.ps.clear();
+        st.vs.clear();
+        return;
+    }
+    auto it = m_dx12PsoHashes.find(pso);
+    if (it != m_dx12PsoHashes.end()) {
+        st.ps = it->second.first;
+        st.vs = it->second.second;
+    } else {
+        char buf[24];
+        std::snprintf(buf, sizeof(buf), "pso_%08x", static_cast<unsigned int>(reinterpret_cast<uintptr_t>(pso) & 0xFFFFFFFFu));
+        st.ps = buf;
+        st.vs.clear();
+    }
+    if (!st.ps.empty()) m_curFramePsSet.insert(st.ps);
+    if (!st.vs.empty()) m_curFrameVsSet.insert(st.vs);
+}
+
+void ShaderTracker::OnDx12IASetIndexBuffer(ID3D12GraphicsCommandList* cmdList, const D3D12_INDEX_BUFFER_VIEW* view) {
+    if (!cmdList) return;
+    std::lock_guard<std::mutex> lk(m_mutex);
+    auto& st = m_dx12CmdStates[cmdList];
+    if (!view || view->SizeInBytes == 0) {
+        st.ib.clear();
+        return;
+    }
+    uint64_t key = (static_cast<uint64_t>(view->SizeInBytes) << 8) ^ static_cast<uint64_t>(view->Format);
+    char buf[24];
+    std::snprintf(buf, sizeof(buf), "ib_%08llx", static_cast<unsigned long long>(key & 0xFFFFFFFFULL));
+    st.ib = buf;
+    m_curFrameIbSet.insert(st.ib);
+}
+
+void ShaderTracker::OnDx12CommandListReset(ID3D12GraphicsCommandList* cmdList) {
+    if (!cmdList) return;
+    std::lock_guard<std::mutex> lk(m_mutex);
+    m_dx12CmdStates.erase(cmdList);
+}
+
+bool ShaderTracker::EvalSkipLocked(const std::string& ps, const std::string& vs, const std::string& ib) {
     m_curDraws++;
     if (m_comparingOriginal) return false;
 
     bool skip = false;
     if (m_masterRulesEnabled) {
-        if (!m_boundPs.empty() && m_blockedPs.count(m_boundPs)) skip = true;
-        else if (!m_boundVs.empty() && m_blockedVs.count(m_boundVs)) skip = true;
-        else if (!m_boundIb.empty() && m_blockedIb.count(m_boundIb)) skip = true;
+        if (!ps.empty() && m_blockedPs.count(ps)) skip = true;
+        else if (!vs.empty() && m_blockedVs.count(vs)) skip = true;
+        else if (!ib.empty() && m_blockedIb.count(ib)) skip = true;
     }
 
     if (!skip && m_huntingActive && !m_lockedHuntHash.empty()) {
-        if (m_huntKind == 0 && m_boundPs == m_lockedHuntHash) skip = true;
-        else if (m_huntKind == 1 && m_boundVs == m_lockedHuntHash) skip = true;
-        else if (m_huntKind == 2 && m_boundIb == m_lockedHuntHash) skip = true;
+        if (m_huntKind == 0 && ps == m_lockedHuntHash) skip = true;
+        else if (m_huntKind == 1 && vs == m_lockedHuntHash) skip = true;
+        else if (m_huntKind == 2 && ib == m_lockedHuntHash) skip = true;
     }
 
     if (skip) m_curSkipped++;
     return skip;
+}
+
+bool ShaderTracker::ShouldSkipCurrentDraw() {
+    std::lock_guard<std::mutex> lk(m_mutex);
+    return EvalSkipLocked(m_boundPs, m_boundVs, m_boundIb);
+}
+
+bool ShaderTracker::ShouldSkipDx12Draw(ID3D12GraphicsCommandList* cmdList) {
+    std::lock_guard<std::mutex> lk(m_mutex);
+    auto it = m_dx12CmdStates.find(cmdList);
+    if (it == m_dx12CmdStates.end()) {
+        m_curDraws++;
+        return false;
+    }
+    return EvalSkipLocked(it->second.ps, it->second.vs, it->second.ib);
 }
 
 void ShaderTracker::OnEndFrame(float deltaSec) {
@@ -131,7 +199,6 @@ void ShaderTracker::OnEndFrame(float deltaSec) {
     m_curDraws = 0;
     m_curSkipped = 0;
 
-    // Keep index valid if list size changes
     const auto& list = (m_huntKind == 0) ? m_snapshotPs : (m_huntKind == 1 ? m_snapshotVs : m_snapshotIb);
     if (!list.empty() && m_huntingActive) {
         if (!m_lockedHuntHash.empty()) {
@@ -183,7 +250,7 @@ void ShaderTracker::StepPrev() {
         m_huntingActive = true;
         m_huntIndex = static_cast<int>(list.size()) - 1;
     } else {
-        m_huntIndex = (m_huntIndex - 1 + static_cast<int>(list.size())) % static_cast<int>(list.size());
+        m_huntIndex = (m_huntIndex <= 0) ? static_cast<int>(list.size()) - 1 : (m_huntIndex - 1);
     }
     m_lockedHuntHash = list[m_huntIndex];
 }
@@ -207,6 +274,7 @@ void ShaderTracker::ResetHunt() {
     m_huntingActive = false;
     m_comparingOriginal = false;
     m_lockedHuntHash.clear();
+    m_huntIndex = 0;
 }
 
 void ShaderTracker::ToggleCompareOriginal() {
@@ -216,12 +284,14 @@ void ShaderTracker::ToggleCompareOriginal() {
 
 size_t ShaderTracker::GetCurrentListSize() const {
     std::lock_guard<std::mutex> lk(m_mutex);
-    return (m_huntKind == 0) ? m_snapshotPs.size() : (m_huntKind == 1 ? m_snapshotVs.size() : m_snapshotIb.size());
+    if (m_huntKind == 0) return m_snapshotPs.size();
+    if (m_huntKind == 1) return m_snapshotVs.size();
+    return m_snapshotIb.size();
 }
 
 std::string ShaderTracker::GetCurrentHash() const {
     std::lock_guard<std::mutex> lk(m_mutex);
-    return m_lockedHuntHash;
+    return m_huntingActive ? m_lockedHuntHash : std::string();
 }
 
 FrameStats ShaderTracker::GetStats() const {

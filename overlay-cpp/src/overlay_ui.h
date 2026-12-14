@@ -5,6 +5,17 @@
 #include "profile_store.h"
 #include "shader_tracker.h"
 
+enum class VecIcon {
+    None = 0,
+    Prev,
+    Next,
+    Compare,
+    Reset,
+    Close,
+    Check,
+    Reload
+};
+
 class OverlayUI {
 public:
     void Render(
@@ -26,8 +37,17 @@ private:
     double m_toastUntil = 0.0;
 
     void SetToast(const std::string& msg);
+    static void DrawTextCrisp(struct ImDrawList* dl, struct ImVec2 pos, unsigned int col, const char* text, const char* textEnd = nullptr);
+    static void DrawVectorIcon(struct ImDrawList* dl, VecIcon icon, struct ImVec2 center, float radius, unsigned int col);
     static bool GlassToggle(const char* id, const char* label, bool* v);
     static bool GlassSlider(const char* id, const char* label, float* v, float vmin, float vmax, const char* fmt);
     static bool GlassSegmented(const char* id, const char* const* labels, int count, int* current, float totalW);
-    static bool GlassButton(const char* label, float w, float h, bool primary = false, bool activeTint = false);
+    static bool GlassButton(
+        const char* label,
+        float w,
+        float h,
+        bool primary = false,
+        bool activeTint = false,
+        VecIcon iconLeft = VecIcon::None,
+        VecIcon iconRight = VecIcon::None);
 };

@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <d3d11.h>
-#include <dxgi1_2.h>
+#include <d3d12.h>
+#include <dxgi1_4.h>
 #include <wrl/client.h>
 #include <string>
 #include <mutex>
@@ -13,10 +14,12 @@
 #include "profile_store.h"
 #include "shader_tracker.h"
 #include "glass_blur.h"
+#include "dx12_backend.h"
 #include "overlay_ui.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
+// ==================== D3D11 / DXGI / D3D12 Function Types ====================
 using PFN_D3D11CreateDevice = HRESULT(WINAPI*)(
     IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT,
     ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
@@ -24,11 +27,18 @@ using PFN_D3D11CreateDeviceAndSwapChain = HRESULT(WINAPI*)(
     IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT,
     const DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**, ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
 
+using PFN_CreateDXGIFactory = HRESULT(WINAPI*)(REFIID, void**);
+using PFN_CreateDXGIFactory2 = HRESULT(WINAPI*)(UINT, REFIID, void**);
+using PFN_DXGIGetDebugInterface1 = HRESULT(WINAPI*)(UINT, REFIID, void**);
+using PFN_DXGIDeclareAdapterRemovalSupport = HRESULT(WINAPI*)();
+using PFN_D3D12CreateDevice = HRESULT(WINAPI*)(IUnknown*, D3D_FEATURE_LEVEL, REFIID, void**);
+
 using PFN_CreateSwapChain = HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory*, IUnknown*, DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**);
 using PFN_CreateSwapChainForHwnd = HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory2*, IUnknown*, HWND, const DXGI_SWAP_CHAIN_DESC1*, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC*, IDXGIOutput*, IDXGISwapChain1**);
 using PFN_Present = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 using PFN_ResizeBuffers = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
 
+// DX11 hooks
 using PFN_CreateVertexShader = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const void*, SIZE_T, ID3D11ClassLinkage*, ID3D11VertexShader**);
 using PFN_CreatePixelShader = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const void*, SIZE_T, ID3D11ClassLinkage*, ID3D11PixelShader**);
 using PFN_PSSetShader = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11PixelShader*, ID3D11ClassInstance* const*, UINT);
@@ -37,10 +47,29 @@ using PFN_IASetIndexBuffer = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D
 using PFN_DrawIndexed = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, INT);
 using PFN_Draw = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT);
 
+// DX12 hooks
+using PFN_CreateGraphicsPSO = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_GRAPHICS_PIPELINE_STATE_DESC*, REFIID, void**);
+using PFN_CreateCommandList = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, UINT, D3D12_COMMAND_LIST_TYPE, ID3D12CommandAllocator*, ID3D12PipelineState*, REFIID, void**);
+using PFN_Dx12Reset = HRESULT(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, ID3D12CommandAllocator*, ID3D12PipelineState*);
+using PFN_Dx12DrawInstanced = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, UINT, UINT, UINT);
+using PFN_Dx12DrawIndexedInstanced = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, UINT, UINT, INT, UINT);
+using PFN_Dx12SetPSO = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, ID3D12PipelineState*);
+using PFN_Dx12IASetIB = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, const D3D12_INDEX_BUFFER_VIEW*);
+
+// ==================== Globals ====================
 static HMODULE g_selfMod = nullptr;
 static HMODULE g_realD3D11 = nullptr;
+static HMODULE g_realDXGI = nullptr;
+
 static PFN_D3D11CreateDevice g_origCreateDevice = nullptr;
 static PFN_D3D11CreateDeviceAndSwapChain g_origCreateDeviceAndSwapChain = nullptr;
+static PFN_CreateDXGIFactory g_origCreateDXGIFactory = nullptr;
+static PFN_CreateDXGIFactory g_origCreateDXGIFactory1 = nullptr;
+static PFN_CreateDXGIFactory2 g_origCreateDXGIFactory2 = nullptr;
+static PFN_DXGIGetDebugInterface1 g_origDXGIGetDebugInterface1 = nullptr;
+static PFN_DXGIDeclareAdapterRemovalSupport g_origDXGIDeclareAdapterRemovalSupport = nullptr;
+static PFN_D3D12CreateDevice g_origD3D12CreateDevice = nullptr;
+
 static PFN_CreateSwapChain g_origCreateSwapChain = nullptr;
 static PFN_CreateSwapChainForHwnd g_origCreateSwapChainForHwnd = nullptr;
 static PFN_Present g_origPresent = nullptr;
@@ -54,10 +83,21 @@ static PFN_IASetIndexBuffer g_origIASetIB = nullptr;
 static PFN_DrawIndexed g_origDrawIndexed = nullptr;
 static PFN_Draw g_origDraw = nullptr;
 
+static PFN_CreateGraphicsPSO g_origCreateGraphicsPSO = nullptr;
+static PFN_CreateCommandList g_origCreateCommandList = nullptr;
+static PFN_Dx12Reset g_origDx12Reset = nullptr;
+static PFN_Dx12DrawInstanced g_origDx12DrawInstanced = nullptr;
+static PFN_Dx12DrawIndexedInstanced g_origDx12DrawIndexedInstanced = nullptr;
+static PFN_Dx12SetPSO g_origDx12SetPSO = nullptr;
+static PFN_Dx12IASetIB g_origDx12IASetIB = nullptr;
+
 static std::mutex g_hookMutex;
 static bool g_mhInited = false;
 static bool g_deviceHooked = false;
 static bool g_ctxHooked = false;
+static bool g_dx12CreateHooked = false;
+static bool g_dx12DeviceHooked = false;
+static bool g_dx12CmdListHooked = false;
 static bool g_factoryHooked = false;
 static bool g_swapChainHooked = false;
 static bool g_storeInited = false;
@@ -69,6 +109,9 @@ static Microsoft::WRL::ComPtr<ID3D11DeviceContext> g_ctx;
 static Microsoft::WRL::ComPtr<ID3D11RenderTargetView> g_rtv;
 static Microsoft::WRL::ComPtr<ID3D11RasterizerState> g_wireframeRs;
 
+static Microsoft::WRL::ComPtr<ID3D12CommandQueue> g_dx12Queue;
+static bool g_isDx12 = false;
+
 static bool g_imguiInited = false;
 static bool g_panelOpen = false;
 static thread_local bool g_inOverlayRender = false;
@@ -77,19 +120,27 @@ static ULONGLONG g_lastFrameTick = 0;
 static ProfileStore g_store;
 static ShaderTracker g_tracker;
 static GlassBlurRenderer g_blur;
+static Dx12OverlayBackend g_dx12Backend;
 static OverlayUI g_ui;
 
-static void EnsureStoreLoaded() {
-    if (g_storeInited || !g_selfMod) return;
-    g_storeInited = true;
+static std::wstring GetSelfDir() {
+    if (!g_selfMod) return L"";
     wchar_t modPath[MAX_PATH] = {};
     if (GetModuleFileNameW(g_selfMod, modPath, MAX_PATH) > 0) {
         std::wstring p(modPath);
         auto pos = p.find_last_of(L"\\/");
-        if (pos != std::wstring::npos) {
-            g_store.InitFromModuleDir(p.substr(0, pos));
-            g_tracker.SyncSavedRules(g_store.profile);
-        }
+        if (pos != std::wstring::npos) return p.substr(0, pos);
+    }
+    return L"";
+}
+
+static void EnsureStoreLoaded() {
+    if (g_storeInited || !g_selfMod) return;
+    g_storeInited = true;
+    auto dir = GetSelfDir();
+    if (!dir.empty()) {
+        g_store.InitFromModuleDir(dir);
+        g_tracker.SyncSavedRules(g_store.profile);
     }
 }
 
@@ -105,6 +156,31 @@ static void EnsureRealD3D11() {
     }
 }
 
+static void EnsureRealDXGI() {
+    if (g_realDXGI) return;
+    // Chain to dxgi_orig_proxy.dll if present (e.g., existing ReShade dxgi.dll)
+    auto dir = GetSelfDir();
+    if (!dir.empty()) {
+        std::wstring origProxy = dir + L"\\dxgi_orig_proxy.dll";
+        if (GetFileAttributesW(origProxy.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            g_realDXGI = LoadLibraryW(origProxy.c_str());
+        }
+    }
+    if (!g_realDXGI) {
+        wchar_t sysDir[MAX_PATH] = {};
+        GetSystemDirectoryW(sysDir, MAX_PATH);
+        std::wstring path = std::wstring(sysDir) + L"\\dxgi.dll";
+        g_realDXGI = LoadLibraryW(path.c_str());
+    }
+    if (g_realDXGI) {
+        g_origCreateDXGIFactory = reinterpret_cast<PFN_CreateDXGIFactory>(GetProcAddress(g_realDXGI, "CreateDXGIFactory"));
+        g_origCreateDXGIFactory1 = reinterpret_cast<PFN_CreateDXGIFactory>(GetProcAddress(g_realDXGI, "CreateDXGIFactory1"));
+        g_origCreateDXGIFactory2 = reinterpret_cast<PFN_CreateDXGIFactory2>(GetProcAddress(g_realDXGI, "CreateDXGIFactory2"));
+        g_origDXGIGetDebugInterface1 = reinterpret_cast<PFN_DXGIGetDebugInterface1>(GetProcAddress(g_realDXGI, "DXGIGetDebugInterface1"));
+        g_origDXGIDeclareAdapterRemovalSupport = reinterpret_cast<PFN_DXGIDeclareAdapterRemovalSupport>(GetProcAddress(g_realDXGI, "DXGIDeclareAdapterRemovalSupport"));
+    }
+}
+
 static void EnsureMinHook() {
     if (!g_mhInited && MH_Initialize() == MH_OK) {
         g_mhInited = true;
@@ -115,18 +191,14 @@ static void EnsureMinHook() {
 static HRESULT STDMETHODCALLTYPE HookedCreateVS(
     ID3D11Device* dev, const void* bytecode, SIZE_T len, ID3D11ClassLinkage* linkage, ID3D11VertexShader** ppVS) {
     HRESULT hr = g_origCreateVS(dev, bytecode, len, linkage, ppVS);
-    if (SUCCEEDED(hr) && ppVS && *ppVS) {
-        g_tracker.RegisterVertexShader(*ppVS, bytecode, len);
-    }
+    if (SUCCEEDED(hr) && ppVS && *ppVS) g_tracker.RegisterVertexShader(*ppVS, bytecode, len);
     return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE HookedCreatePS(
     ID3D11Device* dev, const void* bytecode, SIZE_T len, ID3D11ClassLinkage* linkage, ID3D11PixelShader** ppPS) {
     HRESULT hr = g_origCreatePS(dev, bytecode, len, linkage, ppPS);
-    if (SUCCEEDED(hr) && ppPS && *ppPS) {
-        g_tracker.RegisterPixelShader(*ppPS, bytecode, len);
-    }
+    if (SUCCEEDED(hr) && ppPS && *ppPS) g_tracker.RegisterPixelShader(*ppPS, bytecode, len);
     return hr;
 }
 
@@ -150,10 +222,7 @@ static void STDMETHODCALLTYPE HookedIASetIB(
 
 static void STDMETHODCALLTYPE HookedDrawIndexed(
     ID3D11DeviceContext* ctx, UINT idxCount, UINT startIdx, INT baseVtx) {
-    if (g_inOverlayRender) {
-        g_origDrawIndexed(ctx, idxCount, startIdx, baseVtx);
-        return;
-    }
+    if (g_inOverlayRender) { g_origDrawIndexed(ctx, idxCount, startIdx, baseVtx); return; }
     if (g_tracker.ShouldSkipCurrentDraw()) return;
 
     if (g_tracker.wireframeMode && g_wireframeRs) {
@@ -169,10 +238,7 @@ static void STDMETHODCALLTYPE HookedDrawIndexed(
 
 static void STDMETHODCALLTYPE HookedDraw(
     ID3D11DeviceContext* ctx, UINT vtxCount, UINT startVtx) {
-    if (g_inOverlayRender) {
-        g_origDraw(ctx, vtxCount, startVtx);
-        return;
-    }
+    if (g_inOverlayRender) { g_origDraw(ctx, vtxCount, startVtx); return; }
     if (g_tracker.ShouldSkipCurrentDraw()) return;
     g_origDraw(ctx, vtxCount, startVtx);
 }
@@ -185,10 +251,8 @@ static void HookDeviceAndContext(ID3D11Device* dev, ID3D11DeviceContext* ctx) {
     if (dev && !g_deviceHooked) {
         void** v = *reinterpret_cast<void***>(dev);
         if (v) {
-            if (MH_CreateHook(v[12], reinterpret_cast<void*>(&HookedCreateVS), reinterpret_cast<void**>(&g_origCreateVS)) == MH_OK)
-                MH_EnableHook(v[12]);
-            if (MH_CreateHook(v[15], reinterpret_cast<void*>(&HookedCreatePS), reinterpret_cast<void**>(&g_origCreatePS)) == MH_OK)
-                MH_EnableHook(v[15]);
+            if (MH_CreateHook(v[12], reinterpret_cast<void*>(&HookedCreateVS), reinterpret_cast<void**>(&g_origCreateVS)) == MH_OK) MH_EnableHook(v[12]);
+            if (MH_CreateHook(v[15], reinterpret_cast<void*>(&HookedCreatePS), reinterpret_cast<void**>(&g_origCreatePS)) == MH_OK) MH_EnableHook(v[15]);
             g_deviceHooked = true;
         }
     }
@@ -196,21 +260,132 @@ static void HookDeviceAndContext(ID3D11Device* dev, ID3D11DeviceContext* ctx) {
     if (ctx && !g_ctxHooked) {
         void** c = *reinterpret_cast<void***>(ctx);
         if (c) {
-            if (MH_CreateHook(c[9], reinterpret_cast<void*>(&HookedPSSetShader), reinterpret_cast<void**>(&g_origPSSetShader)) == MH_OK)
-                MH_EnableHook(c[9]);
-            if (MH_CreateHook(c[11], reinterpret_cast<void*>(&HookedVSSetShader), reinterpret_cast<void**>(&g_origVSSetShader)) == MH_OK)
-                MH_EnableHook(c[11]);
-            if (MH_CreateHook(c[12], reinterpret_cast<void*>(&HookedDrawIndexed), reinterpret_cast<void**>(&g_origDrawIndexed)) == MH_OK)
-                MH_EnableHook(c[12]);
-            if (MH_CreateHook(c[13], reinterpret_cast<void*>(&HookedDraw), reinterpret_cast<void**>(&g_origDraw)) == MH_OK)
-                MH_EnableHook(c[13]);
-            if (MH_CreateHook(c[19], reinterpret_cast<void*>(&HookedIASetIB), reinterpret_cast<void**>(&g_origIASetIB)) == MH_OK)
-                MH_EnableHook(c[19]);
+            if (MH_CreateHook(c[9], reinterpret_cast<void*>(&HookedPSSetShader), reinterpret_cast<void**>(&g_origPSSetShader)) == MH_OK) MH_EnableHook(c[9]);
+            if (MH_CreateHook(c[11], reinterpret_cast<void*>(&HookedVSSetShader), reinterpret_cast<void**>(&g_origVSSetShader)) == MH_OK) MH_EnableHook(c[11]);
+            if (MH_CreateHook(c[12], reinterpret_cast<void*>(&HookedDrawIndexed), reinterpret_cast<void**>(&g_origDrawIndexed)) == MH_OK) MH_EnableHook(c[12]);
+            if (MH_CreateHook(c[13], reinterpret_cast<void*>(&HookedDraw), reinterpret_cast<void**>(&g_origDraw)) == MH_OK) MH_EnableHook(c[13]);
+            if (MH_CreateHook(c[19], reinterpret_cast<void*>(&HookedIASetIB), reinterpret_cast<void**>(&g_origIASetIB)) == MH_OK) MH_EnableHook(c[19]);
             g_ctxHooked = true;
         }
     }
 }
 
+// ==================== Native DX12 PSO & CommandList Hooks ====================
+static HRESULT STDMETHODCALLTYPE HookedDx12Reset(
+    ID3D12GraphicsCommandList* cmdList, ID3D12CommandAllocator* alloc, ID3D12PipelineState* initState) {
+    if (!g_inOverlayRender) {
+        g_tracker.OnDx12CommandListReset(cmdList);
+        if (initState) g_tracker.OnDx12SetPipelineState(cmdList, initState);
+    }
+    return g_origDx12Reset(cmdList, alloc, initState);
+}
+
+static void STDMETHODCALLTYPE HookedDx12SetPSO(ID3D12GraphicsCommandList* cmdList, ID3D12PipelineState* pso) {
+    if (!g_inOverlayRender) g_tracker.OnDx12SetPipelineState(cmdList, pso);
+    g_origDx12SetPSO(cmdList, pso);
+}
+
+static void STDMETHODCALLTYPE HookedDx12IASetIB(ID3D12GraphicsCommandList* cmdList, const D3D12_INDEX_BUFFER_VIEW* view) {
+    if (!g_inOverlayRender) g_tracker.OnDx12IASetIndexBuffer(cmdList, view);
+    g_origDx12IASetIB(cmdList, view);
+}
+
+static void STDMETHODCALLTYPE HookedDx12DrawIndexedInstanced(
+    ID3D12GraphicsCommandList* cmdList, UINT idxPerInst, UINT instCount, UINT startIdx, INT baseVtx, UINT startInst) {
+    if (!g_inOverlayRender && g_tracker.ShouldSkipDx12Draw(cmdList)) return;
+    g_origDx12DrawIndexedInstanced(cmdList, idxPerInst, instCount, startIdx, baseVtx, startInst);
+}
+
+static void STDMETHODCALLTYPE HookedDx12DrawInstanced(
+    ID3D12GraphicsCommandList* cmdList, UINT vtxPerInst, UINT instCount, UINT startVtx, UINT startInst) {
+    if (!g_inOverlayRender && g_tracker.ShouldSkipDx12Draw(cmdList)) return;
+    g_origDx12DrawInstanced(cmdList, vtxPerInst, instCount, startVtx, startInst);
+}
+
+static void HookDx12CommandListVtable(ID3D12GraphicsCommandList* cmdList) {
+    if (!cmdList) return;
+    std::lock_guard<std::mutex> lk(g_hookMutex);
+    if (g_dx12CmdListHooked) return;
+    EnsureMinHook();
+    if (!g_mhInited) return;
+
+    void** v = *reinterpret_cast<void***>(cmdList);
+    if (!v) return;
+    if (MH_CreateHook(v[10], reinterpret_cast<void*>(&HookedDx12Reset), reinterpret_cast<void**>(&g_origDx12Reset)) == MH_OK) MH_EnableHook(v[10]);
+    if (MH_CreateHook(v[12], reinterpret_cast<void*>(&HookedDx12DrawInstanced), reinterpret_cast<void**>(&g_origDx12DrawInstanced)) == MH_OK) MH_EnableHook(v[12]);
+    if (MH_CreateHook(v[13], reinterpret_cast<void*>(&HookedDx12DrawIndexedInstanced), reinterpret_cast<void**>(&g_origDx12DrawIndexedInstanced)) == MH_OK) MH_EnableHook(v[13]);
+    if (MH_CreateHook(v[25], reinterpret_cast<void*>(&HookedDx12SetPSO), reinterpret_cast<void**>(&g_origDx12SetPSO)) == MH_OK) MH_EnableHook(v[25]);
+    if (MH_CreateHook(v[43], reinterpret_cast<void*>(&HookedDx12IASetIB), reinterpret_cast<void**>(&g_origDx12IASetIB)) == MH_OK) MH_EnableHook(v[43]);
+    g_dx12CmdListHooked = true;
+}
+
+static HRESULT STDMETHODCALLTYPE HookedCreateGraphicsPSO(
+    ID3D12Device* dev, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* pDesc, REFIID riid, void** ppPSO) {
+    HRESULT hr = g_origCreateGraphicsPSO(dev, pDesc, riid, ppPSO);
+    if (SUCCEEDED(hr) && pDesc && ppPSO && *ppPSO) {
+        auto* pso = reinterpret_cast<ID3D12PipelineState*>(*ppPSO);
+        g_tracker.RegisterDx12Pso(
+            pso,
+            pDesc->PS.pShaderBytecode, pDesc->PS.BytecodeLength,
+            pDesc->VS.pShaderBytecode, pDesc->VS.BytecodeLength);
+    }
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE HookedCreateCommandList(
+    ID3D12Device* dev, UINT nodeMask, D3D12_COMMAND_LIST_TYPE type,
+    ID3D12CommandAllocator* alloc, ID3D12PipelineState* initState, REFIID riid, void** ppCmdList) {
+    HRESULT hr = g_origCreateCommandList(dev, nodeMask, type, alloc, initState, riid, ppCmdList);
+    if (SUCCEEDED(hr) && !g_inOverlayRender && type == D3D12_COMMAND_LIST_TYPE_DIRECT && ppCmdList && *ppCmdList) {
+        Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> gcl;
+        if (SUCCEEDED(reinterpret_cast<IUnknown*>(*ppCmdList)->QueryInterface(IID_PPV_ARGS(&gcl))) && gcl) {
+            HookDx12CommandListVtable(gcl.Get());
+        }
+    }
+    return hr;
+}
+
+static void HookDx12Device(ID3D12Device* dev) {
+    if (!dev) return;
+    std::lock_guard<std::mutex> lk(g_hookMutex);
+    if (g_dx12DeviceHooked) return;
+    EnsureMinHook();
+    if (!g_mhInited) return;
+
+    void** v = *reinterpret_cast<void***>(dev);
+    if (!v) return;
+    if (MH_CreateHook(v[10], reinterpret_cast<void*>(&HookedCreateGraphicsPSO), reinterpret_cast<void**>(&g_origCreateGraphicsPSO)) == MH_OK) MH_EnableHook(v[10]);
+    if (MH_CreateHook(v[12], reinterpret_cast<void*>(&HookedCreateCommandList), reinterpret_cast<void**>(&g_origCreateCommandList)) == MH_OK) MH_EnableHook(v[12]);
+    g_dx12DeviceHooked = true;
+}
+
+static HRESULT WINAPI HookedD3D12CreateDevice(IUnknown* pAdapter, D3D_FEATURE_LEVEL minLvl, REFIID riid, void** ppDevice) {
+    HRESULT hr = g_origD3D12CreateDevice(pAdapter, minLvl, riid, ppDevice);
+    if (SUCCEEDED(hr) && ppDevice && *ppDevice) {
+        Microsoft::WRL::ComPtr<ID3D12Device> dev;
+        if (SUCCEEDED(reinterpret_cast<IUnknown*>(*ppDevice)->QueryInterface(IID_PPV_ARGS(&dev))) && dev) {
+            HookDx12Device(dev.Get());
+        }
+    }
+    return hr;
+}
+
+static void TryHookD3D12CreateDevice() {
+    std::lock_guard<std::mutex> lk(g_hookMutex);
+    if (g_dx12CreateHooked) return;
+    HMODULE hD3D12 = GetModuleHandleW(L"d3d12.dll");
+    if (!hD3D12) return;
+    void* fn = reinterpret_cast<void*>(GetProcAddress(hD3D12, "D3D12CreateDevice"));
+    if (!fn) return;
+    EnsureMinHook();
+    if (!g_mhInited) return;
+    if (MH_CreateHook(fn, reinterpret_cast<void*>(&HookedD3D12CreateDevice), reinterpret_cast<void**>(&g_origD3D12CreateDevice)) == MH_OK) {
+        MH_EnableHook(fn);
+        g_dx12CreateHooked = true;
+    }
+}
+
+// ==================== Window Input Hook ====================
 static LRESULT CALLBACK HookedWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (msg == WM_KEYDOWN) {
         if (wParam == (WPARAM)g_ui.toggleVk) {
@@ -222,13 +397,9 @@ static LRESULT CALLBACK HookedWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM
         if (wParam == VK_NUMPAD0) { g_tracker.ToggleCompareOriginal(); return 0; }
     }
     if (g_panelOpen && g_imguiInited) {
-        if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam)) {
-            return 1;
-        }
+        if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam)) return 1;
         ImGuiIO& io = ImGui::GetIO();
-        if (io.WantCaptureMouse || io.WantCaptureKeyboard) {
-            return 1;
-        }
+        if (io.WantCaptureMouse || io.WantCaptureKeyboard) return 1;
     }
     return CallWindowProcW(g_origWndProc, hWnd, msg, wParam, lParam);
 }
@@ -242,8 +413,12 @@ static void CreateRenderTarget(IDXGISwapChain* sc) {
 
 static HRESULT STDMETHODCALLTYPE HookedResizeBuffers(
     IDXGISwapChain* sc, UINT BufferCount, UINT Width, UINT Height, DXGI_FORMAT NewFormat, UINT SwapChainFlags) {
-    g_rtv.Reset();
-    g_blur.ReleaseTargets();
+    if (g_isDx12) {
+        g_dx12Backend.OnBeforeResizeBuffers();
+    } else {
+        g_rtv.Reset();
+        g_blur.ReleaseTargets();
+    }
     return g_origResizeBuffers(sc, BufferCount, Width, Height, NewFormat, SwapChainFlags);
 }
 
@@ -255,12 +430,34 @@ static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT SyncInte
     g_lastFrameTick = now;
     g_tracker.OnEndFrame(dt);
 
+    if (g_isDx12) {
+        if (!g_imguiInited && sc && g_dx12Queue) {
+            DXGI_SWAP_CHAIN_DESC sd = {};
+            if (SUCCEEDED(sc->GetDesc(&sd)) && sd.OutputWindow && IsWindow(sd.OutputWindow)) {
+                g_gameHwnd = sd.OutputWindow;
+                g_inOverlayRender = true;
+                bool ok = g_dx12Backend.Init(sc, g_dx12Queue.Get(), g_gameHwnd);
+                g_inOverlayRender = false;
+                if (ok) {
+                    g_origWndProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(g_gameHwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(HookedWndProc)));
+                    g_imguiInited = true;
+                }
+            }
+        }
+        if (g_imguiInited && (g_panelOpen || g_tracker.showMiniFpsHud)) {
+            g_inOverlayRender = true;
+            g_dx12Backend.RenderFrame(sc, g_store, g_tracker, g_ui, g_panelOpen);
+            g_inOverlayRender = false;
+        }
+        return g_origPresent(sc, SyncInterval, Flags);
+    }
+
+    // DX11 Present path
     if (!g_imguiInited && sc) {
         if (SUCCEEDED(sc->GetDevice(IID_PPV_ARGS(&g_device))) && g_device) {
             g_device->GetImmediateContext(&g_ctx);
             HookDeviceAndContext(g_device.Get(), g_ctx.Get());
 
-            // Pre-create wireframe rasterizer state
             D3D11_RASTERIZER_DESC rsd = {};
             rsd.FillMode = D3D11_FILL_WIREFRAME;
             rsd.CullMode = D3D11_CULL_NONE;
@@ -330,8 +527,30 @@ static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT SyncInte
     return g_origPresent(sc, SyncInterval, Flags);
 }
 
-static void HookSwapChainInstance(IDXGISwapChain* sc) {
+static void HookSwapChainInstance(IDXGISwapChain* sc, IUnknown* pDevice) {
     if (!sc) return;
+
+    // Detect whether this swapchain is DX12 (ID3D12CommandQueue) or DX11 (ID3D11Device)
+    if (pDevice) {
+        Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue;
+        if (SUCCEEDED(pDevice->QueryInterface(IID_PPV_ARGS(&queue))) && queue) {
+            g_dx12Queue = queue;
+            g_isDx12 = true;
+            g_tracker.isDx12Backend = true;
+            Microsoft::WRL::ComPtr<ID3D12Device> d12;
+            if (SUCCEEDED(queue->GetDevice(IID_PPV_ARGS(&d12))) && d12) {
+                HookDx12Device(d12.Get());
+            }
+        } else {
+            Microsoft::WRL::ComPtr<ID3D11Device> d11;
+            if (SUCCEEDED(pDevice->QueryInterface(IID_PPV_ARGS(&d11))) && d11) {
+                Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx11;
+                d11->GetImmediateContext(&ctx11);
+                HookDeviceAndContext(d11.Get(), ctx11.Get());
+            }
+        }
+    }
+
     std::lock_guard<std::mutex> lk(g_hookMutex);
     if (g_swapChainHooked) return;
     EnsureMinHook();
@@ -354,7 +573,7 @@ static HRESULT STDMETHODCALLTYPE HookedCreateSwapChain(
     IDXGIFactory* factory, IUnknown* pDevice, DXGI_SWAP_CHAIN_DESC* pDesc, IDXGISwapChain** ppSwapChain) {
     HRESULT hr = g_origCreateSwapChain(factory, pDevice, pDesc, ppSwapChain);
     if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
-        HookSwapChainInstance(*ppSwapChain);
+        HookSwapChainInstance(*ppSwapChain, pDevice);
     }
     return hr;
 }
@@ -365,33 +584,31 @@ static HRESULT STDMETHODCALLTYPE HookedCreateSwapChainForHwnd(
     IDXGIOutput* pRestrict, IDXGISwapChain1** ppSwapChain) {
     HRESULT hr = g_origCreateSwapChainForHwnd(factory, pDevice, hWnd, pDesc, pFsDesc, pRestrict, ppSwapChain);
     if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
-        HookSwapChainInstance(*ppSwapChain);
+        HookSwapChainInstance(*ppSwapChain, pDevice);
     }
     return hr;
 }
 
-static void HookFactoryFromDevice(ID3D11Device* dev) {
-    if (!dev) return;
+static void HookFactoryInstance(IUnknown* factoryUnk) {
+    if (!factoryUnk) return;
+    TryHookD3D12CreateDevice();
+
     std::lock_guard<std::mutex> lk(g_hookMutex);
     if (g_factoryHooked) return;
     EnsureMinHook();
     if (!g_mhInited) return;
 
-    Microsoft::WRL::ComPtr<IDXGIDevice> dxgiDev;
-    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
     Microsoft::WRL::ComPtr<IDXGIFactory> factory;
-    if (FAILED(dev->QueryInterface(IID_PPV_ARGS(&dxgiDev))) || !dxgiDev) return;
-    if (FAILED(dxgiDev->GetAdapter(&adapter)) || !adapter) return;
-    if (FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))) || !factory) return;
-
-    void** fVtable = *reinterpret_cast<void***>(factory.Get());
-    if (fVtable && MH_CreateHook(fVtable[10], reinterpret_cast<void*>(&HookedCreateSwapChain), reinterpret_cast<void**>(&g_origCreateSwapChain)) == MH_OK) {
-        MH_EnableHook(fVtable[10]);
-        g_factoryHooked = true;
+    if (SUCCEEDED(factoryUnk->QueryInterface(IID_PPV_ARGS(&factory))) && factory) {
+        void** fVtable = *reinterpret_cast<void***>(factory.Get());
+        if (fVtable && MH_CreateHook(fVtable[10], reinterpret_cast<void*>(&HookedCreateSwapChain), reinterpret_cast<void**>(&g_origCreateSwapChain)) == MH_OK) {
+            MH_EnableHook(fVtable[10]);
+            g_factoryHooked = true;
+        }
     }
 
     Microsoft::WRL::ComPtr<IDXGIFactory2> factory2;
-    if (SUCCEEDED(factory.As(&factory2)) && factory2) {
+    if (SUCCEEDED(factoryUnk->QueryInterface(IID_PPV_ARGS(&factory2))) && factory2) {
         void** f2Vtable = *reinterpret_cast<void***>(factory2.Get());
         if (f2Vtable && MH_CreateHook(f2Vtable[15], reinterpret_cast<void*>(&HookedCreateSwapChainForHwnd), reinterpret_cast<void**>(&g_origCreateSwapChainForHwnd)) == MH_OK) {
             MH_EnableHook(f2Vtable[15]);
@@ -399,6 +616,18 @@ static void HookFactoryFromDevice(ID3D11Device* dev) {
     }
 }
 
+static void HookFactoryFromDevice(ID3D11Device* dev) {
+    if (!dev) return;
+    Microsoft::WRL::ComPtr<IDXGIDevice> dxgiDev;
+    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+    Microsoft::WRL::ComPtr<IDXGIFactory> factory;
+    if (FAILED(dev->QueryInterface(IID_PPV_ARGS(&dxgiDev))) || !dxgiDev) return;
+    if (FAILED(dxgiDev->GetAdapter(&adapter)) || !adapter) return;
+    if (FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))) || !factory) return;
+    HookFactoryInstance(factory.Get());
+}
+
+// ==================== Exported D3D11 Proxy Functions ====================
 extern "C" HRESULT WINAPI Proxy_D3D11CreateDevice(
     IDXGIAdapter* pAdapter, D3D_DRIVER_TYPE DriverType, HMODULE Software, UINT Flags,
     const D3D_FEATURE_LEVEL* pFeatureLevels, UINT FeatureLevels, UINT SDKVersion,
@@ -422,16 +651,48 @@ extern "C" HRESULT WINAPI Proxy_D3D11CreateDeviceAndSwapChain(
     if (!g_origCreateDeviceAndSwapChain) return E_FAIL;
     HRESULT hr = g_origCreateDeviceAndSwapChain(pAdapter, DriverType, Software, Flags, pFeatureLevels, FeatureLevels, SDKVersion, pSwapChainDesc, ppSwapChain, ppDevice, pFeatureLevel, ppImmediateContext);
     if (SUCCEEDED(hr)) {
-        if (ppDevice && *ppDevice) {
-            HookDeviceAndContext(*ppDevice, ppImmediateContext ? *ppImmediateContext : nullptr);
-        }
-        if (ppSwapChain && *ppSwapChain) {
-            HookSwapChainInstance(*ppSwapChain);
-        } else if (ppDevice && *ppDevice) {
-            HookFactoryFromDevice(*ppDevice);
-        }
+        if (ppDevice && *ppDevice) HookDeviceAndContext(*ppDevice, ppImmediateContext ? *ppImmediateContext : nullptr);
+        if (ppSwapChain && *ppSwapChain) HookSwapChainInstance(*ppSwapChain, ppDevice ? *ppDevice : nullptr);
+        else if (ppDevice && *ppDevice) HookFactoryFromDevice(*ppDevice);
     }
     return hr;
+}
+
+// ==================== Exported DXGI Proxy Functions (Universal DX12 / DX11) ====================
+extern "C" HRESULT WINAPI Proxy_CreateDXGIFactory(REFIID riid, void** ppFactory) {
+    EnsureRealDXGI();
+    if (!g_origCreateDXGIFactory) return E_FAIL;
+    HRESULT hr = g_origCreateDXGIFactory(riid, ppFactory);
+    if (SUCCEEDED(hr) && ppFactory && *ppFactory) HookFactoryInstance(reinterpret_cast<IUnknown*>(*ppFactory));
+    return hr;
+}
+
+extern "C" HRESULT WINAPI Proxy_CreateDXGIFactory1(REFIID riid, void** ppFactory) {
+    EnsureRealDXGI();
+    if (!g_origCreateDXGIFactory1) return E_FAIL;
+    HRESULT hr = g_origCreateDXGIFactory1(riid, ppFactory);
+    if (SUCCEEDED(hr) && ppFactory && *ppFactory) HookFactoryInstance(reinterpret_cast<IUnknown*>(*ppFactory));
+    return hr;
+}
+
+extern "C" HRESULT WINAPI Proxy_CreateDXGIFactory2(UINT Flags, REFIID riid, void** ppFactory) {
+    EnsureRealDXGI();
+    if (!g_origCreateDXGIFactory2) return E_FAIL;
+    HRESULT hr = g_origCreateDXGIFactory2(Flags, riid, ppFactory);
+    if (SUCCEEDED(hr) && ppFactory && *ppFactory) HookFactoryInstance(reinterpret_cast<IUnknown*>(*ppFactory));
+    return hr;
+}
+
+extern "C" HRESULT WINAPI Proxy_DXGIGetDebugInterface1(UINT Flags, REFIID riid, void** pDebug) {
+    EnsureRealDXGI();
+    if (!g_origDXGIGetDebugInterface1) return E_FAIL;
+    return g_origDXGIGetDebugInterface1(Flags, riid, pDebug);
+}
+
+extern "C" HRESULT WINAPI Proxy_DXGIDeclareAdapterRemovalSupport() {
+    EnsureRealDXGI();
+    if (!g_origDXGIDeclareAdapterRemovalSupport) return S_OK;
+    return g_origDXGIDeclareAdapterRemovalSupport();
 }
 
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
@@ -443,6 +704,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
             MH_DisableHook(MH_ALL_HOOKS);
             MH_Uninitialize();
         }
+        g_dx12Backend.Shutdown();
         g_wireframeRs.Reset();
         g_blur.Shutdown();
     }
